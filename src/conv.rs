@@ -567,7 +567,7 @@ pub unsafe fn map_pipeline_layout_descriptor<'a>(
                 layout
                     .as_ref()
                     .expect("invalid bind group layout for pipeline layout descriptor")
-                    .id,
+                    .raw.clone(),
             )
         })
         .collect::<Vec<_>>();
@@ -949,7 +949,7 @@ pub unsafe fn map_image_copy_texture(
             .texture
             .as_ref()
             .expect("invalid texture for image copy texture")
-            .id,
+            .raw.clone(),
         mip_level: native.mipLevel,
         origin: map_origin3d(&native.origin),
         aspect: map_texture_aspect(native.aspect).unwrap_or(wgt::TextureAspect::All),
@@ -965,7 +965,7 @@ pub unsafe fn map_image_copy_buffer(
             .buffer
             .as_ref()
             .expect("invalid buffer for image copy buffer")
-            .id,
+            .raw.clone(),
         layout: map_texture_data_layout(&native.layout),
     }
 }
@@ -1895,7 +1895,7 @@ pub fn map_bind_group_entry<'a>(
             binding: entry.binding,
             resource: wgc::binding_model::BindingResource::Buffer(
                 wgc::binding_model::BufferBinding {
-                    buffer: buffer.id,
+                    buffer: buffer.raw.clone(),
                     offset: entry.offset,
                     size: match entry.size {
                         0 => panic!("buffer supplied to bind group must have size greater than 0"),
@@ -1908,12 +1908,12 @@ pub fn map_bind_group_entry<'a>(
     } else if let Some(sampler) = unsafe { entry.sampler.as_ref() } {
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::Sampler(sampler.id),
+            resource: wgc::binding_model::BindingResource::Sampler(sampler.raw.clone()),
         };
     } else if let Some(texture_view) = unsafe { entry.textureView.as_ref() } {
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::TextureView(texture_view.id),
+            resource: wgc::binding_model::BindingResource::TextureView(texture_view.raw.clone()),
         };
     } else if let Some(extras) = extras {
         if let Some(texture_views) = unsafe { extras.textureViews.as_ref() } {
@@ -1922,7 +1922,7 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid texture views for bind group entry extras")
-                        .id
+                        .raw.clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1935,7 +1935,7 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid sampler for bind group entry extras")
-                        .id
+                        .raw.clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1948,7 +1948,7 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| wgc::binding_model::BufferBinding {
                     buffer: unsafe { v.as_ref() }
                         .expect("invalid buffers for bind group entry extras")
-                        .id,
+                        .raw.clone(),
                     offset: entry.offset,
                     size: match entry.size {
                         0 => panic!("invalid size"),
@@ -1964,7 +1964,7 @@ pub fn map_bind_group_entry<'a>(
         } else if let Some(tlas) = unsafe { extras.tlas.as_ref() } {
             return wgc::binding_model::BindGroupEntry {
                 binding: entry.binding,
-                resource: wgc::binding_model::BindingResource::AccelerationStructure(tlas.id),
+                resource: wgc::binding_model::BindingResource::AccelerationStructure(tlas.raw.clone()),
             };
         } else if let Some(tlases) = unsafe { extras.tlases.as_ref() } {
             let arr: Vec<_> = make_slice(tlases, extras.tlasCount)
@@ -1972,7 +1972,7 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid tlas for bind group entry extras")
-                        .id
+                        .raw.clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1989,7 +1989,7 @@ pub fn map_bind_group_entry<'a>(
             .expect("invalid external texture in bind group entry");
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::ExternalTexture(et_ref.id),
+            resource: wgc::binding_model::BindingResource::ExternalTexture(et_ref.raw.clone()),
         };
     }
 
