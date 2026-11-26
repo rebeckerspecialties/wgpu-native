@@ -1601,20 +1601,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderDispatchWorkgroups(
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_dispatch_workgroups(
-        encoder,
-        workgroup_count_x,
-        workgroup_count_y,
-        workgroup_count_z,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderDispatchWorkgroups",
-        ),
-    }
+    encoder.dispatch_workgroups(workgroup_count_x, workgroup_count_y, workgroup_count_z);
 }
 
 #[no_mangle]
@@ -1624,26 +1611,15 @@ pub unsafe extern "C" fn wgpuComputePassEncoderDispatchWorkgroupsIndirect(
     indirect_offset: u64,
 ) {
     let pass = pass.as_ref().expect("invalid compute pass");
-    let indirect_buffer_id = indirect_buffer
+    let indirect_buffer = indirect_buffer
         .as_ref()
         .expect("invalid indirect buffer")
-        .id;
+        .raw
+        .clone();
 
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_dispatch_workgroups_indirect(
-        encoder,
-        indirect_buffer_id,
-        indirect_offset,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderDispatchWorkgroupsIndirect",
-        ),
-    }
+    encoder.dispatch_workgroups_indirect(indirect_buffer, indirect_offset);
 }
 
 #[no_mangle]
@@ -1651,10 +1627,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderEnd(pass: native::WGPUComputePass
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_end(encoder) {
-        Ok(()) => (),
-        Err(cause) => handle_error(&pass.error_sink, cause, None, "wgpuComputePassEncoderEnd"),
-    }
+    encoder.end();
 }
 
 #[no_mangle]
@@ -1665,19 +1638,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderInsertDebugMarker(
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_insert_debug_marker(
-        encoder,
-        string_view_into_str(marker_label).unwrap_or(""),
-        0,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderInsertDebugMarker",
-        ),
-    }
+    encoder.insert_debug_marker(string_view_into_str(marker_label).unwrap_or(""), 0);
 }
 
 #[no_mangle]
@@ -1685,15 +1646,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderPopDebugGroup(pass: native::WGPUC
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_pop_debug_group(encoder) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderPopDebugGroup",
-        ),
-    }
+    encoder.pop_debug_group();
 }
 
 #[no_mangle]
@@ -1704,19 +1657,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderPushDebugGroup(
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_push_debug_group(
-        encoder,
-        string_view_into_str(group_label).unwrap_or(""),
-        0,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderPushDebugGroup",
-        ),
-    }
+    encoder.push_debug_group(string_view_into_str(group_label).unwrap_or(""), 0);
 }
 
 #[no_mangle]
@@ -1728,23 +1669,14 @@ pub unsafe extern "C" fn wgpuComputePassEncoderSetBindGroup(
     dynamic_offsets: *const u32,
 ) {
     let pass = pass.as_ref().expect("invalid compute pass");
-    let bind_group_id = bind_group.as_ref().map(|bg| bg.id);
+    let bind_group = bind_group.as_ref().map(|bg| bg.raw.clone());
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_set_bind_group(
-        encoder,
+    encoder.set_bind_group(
         group_index,
-        bind_group_id,
+        bind_group,
         make_slice(dynamic_offsets, dynamic_offset_count),
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderSetBindGroup",
-        ),
-    }
+    );
 }
 
 #[no_mangle]
@@ -1753,24 +1685,14 @@ pub unsafe extern "C" fn wgpuComputePassEncoderSetPipeline(
     compute_pipeline: native::WGPUComputePipeline,
 ) {
     let pass = pass.as_ref().expect("invalid compute pass");
-    let compute_pipeline_id = compute_pipeline
+    let compute_pipeline = compute_pipeline
         .as_ref()
         .expect("invalid compute pipeline")
-        .id;
+        .raw
+        .clone();
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .compute_pass_set_pipeline(encoder, compute_pipeline_id)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderSetPipeline",
-        ),
-    }
+    encoder.set_pipeline(compute_pipeline);
 }
 
 #[no_mangle]
@@ -1801,25 +1723,12 @@ pub unsafe extern "C" fn wgpuComputePipelineGetBindGroupLayout(
     pipeline: native::WGPUComputePipeline,
     group_index: u32,
 ) -> native::WGPUBindGroupLayout {
-    let (pipeline_id, context, error_sink) = {
-        let pipeline = pipeline.as_ref().expect("invalid pipeline");
-        (pipeline.id, &pipeline.context, &pipeline.error_sink)
-    };
+    let pipeline = pipeline.as_ref().expect("invalid pipeline");
 
-    let (bind_group_layout_id, error) =
-        context.compute_pipeline_get_bind_group_layout(pipeline_id, group_index, None);
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            None,
-            "wgpuComputePipelineGetBindGroupLayout",
-        );
-    }
+    let bind_group_layout = pipeline.raw.get_bind_group_layout(group_index);
 
     Arc::into_raw(Arc::new(WGPUBindGroupLayoutImpl {
-        context: context.clone(),
-        id: bind_group_layout_id,
+        raw: bind_group_layout,
     }))
 }
 
@@ -1841,16 +1750,14 @@ pub unsafe extern "C" fn wgpuDeviceCreateBindGroup(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUBindGroupDescriptor>,
 ) -> native::WGPUBindGroup {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
-    let bind_group_layout_id = descriptor
+    let bind_group_layout = descriptor
         .layout
         .as_ref()
         .expect("invalid bind group layout for bind group descriptor")
-        .id;
+        .raw
+        .clone();
 
     let entries = make_slice(descriptor.entries, descriptor.entryCount)
         .iter()
@@ -1864,18 +1771,12 @@ pub unsafe extern "C" fn wgpuDeviceCreateBindGroup(
 
     let desc = wgc::binding_model::BindGroupDescriptor {
         label: string_view_into_label(descriptor.label),
-        layout: bind_group_layout_id,
+        layout: bind_group_layout,
         entries: Cow::Borrowed(&entries),
     };
-    let (bind_group_id, error) = context.device_create_bind_group(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateBindGroup");
-    }
+    let bind_group = device.raw.create_bind_group(&desc);
 
-    Arc::into_raw(Arc::new(WGPUBindGroupImpl {
-        context: context.clone(),
-        id: bind_group_id,
-    }))
+    Arc::into_raw(Arc::new(WGPUBindGroupImpl { raw: bind_group }))
 }
 
 #[no_mangle]
@@ -1883,10 +1784,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateBindGroupLayout(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUBindGroupLayoutDescriptor>,
 ) -> native::WGPUBindGroupLayout {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let entries = make_slice(descriptor.entries, descriptor.entryCount)
@@ -1904,20 +1802,10 @@ pub unsafe extern "C" fn wgpuDeviceCreateBindGroupLayout(
         label: string_view_into_label(descriptor.label),
         entries: Cow::Borrowed(&entries),
     };
-    let (bind_group_layout_id, error) =
-        context.device_create_bind_group_layout(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateBindGroupLayout",
-        );
-    }
+    let bind_group_layout = device.raw.create_bind_group_layout(&desc);
 
     Arc::into_raw(Arc::new(WGPUBindGroupLayoutImpl {
-        context: context.clone(),
-        id: bind_group_layout_id,
+        raw: bind_group_layout,
     }))
 }
 
@@ -1926,10 +1814,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateBuffer(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUBufferDescriptor>,
 ) -> native::WGPUBuffer {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let desc = wgt::BufferDescriptor {
@@ -1941,15 +1826,10 @@ pub unsafe extern "C" fn wgpuDeviceCreateBuffer(
         mapped_at_creation: descriptor.mappedAtCreation != 0,
     };
 
-    let (buffer_id, error) = context.device_create_buffer(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateBuffer");
-    }
+    let buffer = device.raw.create_buffer(&desc);
 
     Arc::into_raw(Arc::new(WGPUBufferImpl {
-        context: context.clone(),
-        id: buffer_id,
-        error_sink: error_sink.clone(),
+        raw: buffer,
         data: BufferData {
             usage: descriptor.usage,
             size: descriptor.size,
@@ -1969,31 +1849,17 @@ pub unsafe extern "C" fn wgpuDeviceCreateCommandEncoder(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUCommandEncoderDescriptor>,
 ) -> native::WGPUCommandEncoder {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let desc = match descriptor {
         Some(descriptor) => wgt::CommandEncoderDescriptor {
             label: string_view_into_label(descriptor.label),
         },
         None => wgt::CommandEncoderDescriptor::default(),
     };
-    let (command_encoder_id, error) = context.device_create_command_encoder(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateCommandEncoder",
-        );
-    }
+    let command_encoder = device.raw.create_command_encoder(&desc);
 
     Arc::into_raw(Arc::new(WGPUCommandEncoderImpl {
-        context: context.clone(),
-        id: command_encoder_id,
-        error_sink: error_sink.clone(),
-        open: atomic::AtomicBool::new(true),
+        raw: command_encoder,
     }))
 }
 
@@ -2002,20 +1868,17 @@ pub unsafe extern "C" fn wgpuDeviceCreateComputePipeline(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUComputePipelineDescriptor>,
 ) -> native::WGPUComputePipeline {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     unsafe fn get_compute_extras(
         _desc: &native::WGPUComputePipelineDescriptor,
         extras: Option<&native::WGPUComputePipelineDescriptorExtras>,
-    ) -> (Option<id::PipelineCacheId>, bool) {
+    ) -> (Option<Arc<wgc::pipeline::PipelineCache>>, bool) {
         (
             extras
                 .and_then(|e| unsafe { e.cache.as_ref() })
-                .map(|c| c.id),
+                .map(|c| c.raw.clone()),
             extras.is_some_and(|e| e.zeroInitializeWorkgroupMemory != 0),
         )
     }
@@ -2026,14 +1889,15 @@ pub unsafe extern "C" fn wgpuDeviceCreateComputePipeline(
 
     let desc = wgc::pipeline::ComputePipelineDescriptor {
         label: string_view_into_label(descriptor.label),
-        layout: descriptor.layout.as_ref().map(|v| v.id),
+        layout: descriptor.layout.as_ref().map(|v| v.raw.clone()),
         stage: wgc::pipeline::ProgrammableStageDescriptor {
             module: descriptor
                 .compute
                 .module
                 .as_ref()
                 .expect("invalid fragment shader module for render pipeline descriptor")
-                .id
+                .raw
+                .clone()
                 .expect("invalid fragment shader module for render pipeline descriptor"),
             entry_point: string_view_into_label(descriptor.compute.entryPoint),
             constants: make_slice(
@@ -2053,29 +1917,12 @@ pub unsafe extern "C" fn wgpuDeviceCreateComputePipeline(
         cache: compute_cache,
     };
 
-    let (compute_pipeline_id, error) =
-        context.device_create_compute_pipeline(device_id, &desc, None);
-    if let Some(cause) = error {
-        if let wgc::pipeline::CreateComputePipelineError::Internal(ref error) = cause {
-            log::warn!(
-                "Shader translation error for stage {:?}: {}",
-                wgt::ShaderStages::COMPUTE,
-                error
-            );
-            log::warn!("Please report it to https://github.com/gfx-rs/wgpu");
-        }
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateComputePipeline",
-        );
-    }
+    // wgpu-core logs shader translation (internal) errors and reports the
+    // failure to the device itself.
+    let compute_pipeline = device.raw.create_compute_pipeline(desc);
 
     Arc::into_raw(Arc::new(WGPUComputePipelineImpl {
-        context: context.clone(),
-        id: compute_pipeline_id,
-        error_sink: error_sink.clone(),
+        raw: compute_pipeline,
     }))
 }
 
@@ -2084,26 +1931,14 @@ pub unsafe extern "C" fn wgpuDeviceCreatePipelineLayout(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUPipelineLayoutDescriptor>,
 ) -> native::WGPUPipelineLayout {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let desc = map_pipeline_layout_descriptor(descriptor);
-    let (pipeline_layout_id, error) = context.device_create_pipeline_layout(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreatePipelineLayout",
-        );
-    }
+    let pipeline_layout = device.raw.create_pipeline_layout(&desc);
 
     Arc::into_raw(Arc::new(WGPUPipelineLayoutImpl {
-        context: context.clone(),
-        id: pipeline_layout_id,
+        raw: pipeline_layout,
     }))
 }
 
@@ -2112,10 +1947,7 @@ pub unsafe extern "C" fn wgpuDeviceCreatePipelineCache(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUPipelineCacheDescriptor>,
 ) -> native::WGPUPipelineCache {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let data = if descriptor.data.is_null() || descriptor.dataSize == 0 {
@@ -2133,11 +1965,10 @@ pub unsafe extern "C" fn wgpuDeviceCreatePipelineCache(
         fallback: descriptor.fallback != 0,
     };
 
-    let (pipeline_cache_id, error) =
-        unsafe { context.device_create_pipeline_cache(device_id, &desc, None) };
+    let (pipeline_cache, error) = unsafe { device.raw.create_pipeline_cache(&desc) };
     if let Some(cause) = error {
         handle_error(
-            error_sink,
+            &device.raw,
             cause,
             desc.label,
             "wgpuDeviceCreatePipelineCache",
@@ -2145,8 +1976,7 @@ pub unsafe extern "C" fn wgpuDeviceCreatePipelineCache(
     }
 
     Arc::into_raw(Arc::new(WGPUPipelineCacheImpl {
-        context: context.clone(),
-        id: pipeline_cache_id,
+        raw: pipeline_cache,
     }))
 }
 
@@ -2155,10 +1985,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateQuerySet(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUQuerySetDescriptor>,
 ) -> native::WGPUQuerySet {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid query set descriptor");
 
     let desc = follow_chain!(
@@ -2167,14 +1994,10 @@ pub unsafe extern "C" fn wgpuDeviceCreateQuerySet(
             WGPUSType_QuerySetDescriptorExtras => native::WGPUQuerySetDescriptorExtras)
     );
 
-    let (query_set_id, error) = context.device_create_query_set(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateQuerySet");
-    }
+    let query_set = device.raw.create_query_set(&desc);
 
     Arc::into_raw(Arc::new(WGPUQuerySetImpl {
-        context: context.clone(),
-        id: query_set_id,
+        raw: query_set,
         data: QuerySetData {
             query_type: descriptor.type_,
             query_count: descriptor.count,
@@ -2187,10 +2010,7 @@ pub unsafe extern "C-unwind" fn wgpuDeviceCreateRenderBundleEncoder(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPURenderBundleEncoderDescriptor>,
 ) -> native::WGPURenderBundleEncoder {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let multiview = {
@@ -2224,12 +2044,8 @@ pub unsafe extern "C-unwind" fn wgpuDeviceCreateRenderBundleEncoder(
         multiview,
     };
 
-    let (encoder, error) = context.device_create_render_bundle_encoder(device_id, &desc);
-    if let Some(cause) = error {
-        handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
-    }
+    let encoder = device.raw.create_render_bundle_encoder(&desc);
     Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
-        context: context.clone(),
         encoder: Box::into_raw(Box::new(Some(Box::into_raw(encoder)))),
     }))
 }
@@ -2239,20 +2055,21 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPURenderPipelineDescriptor>,
 ) -> native::WGPURenderPipeline {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     unsafe fn get_render_extras(
         _desc: &native::WGPURenderPipelineDescriptor,
         extras: Option<&native::WGPURenderPipelineDescriptorExtras>,
-    ) -> (Option<id::PipelineCacheId>, Option<NonZeroU32>, bool) {
+    ) -> (
+        Option<Arc<wgc::pipeline::PipelineCache>>,
+        Option<NonZeroU32>,
+        bool,
+    ) {
         (
             extras
                 .and_then(|e| unsafe { e.cache.as_ref() })
-                .map(|c| c.id),
+                .map(|c| c.raw.clone()),
             extras.and_then(|e| NonZeroU32::new(e.multiviewMask)),
             extras.is_some_and(|e| e.zeroInitializeWorkgroupMemory != 0),
         )
@@ -2264,7 +2081,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
 
     let desc = wgc::pipeline::RenderPipelineDescriptor {
         label: string_view_into_label(descriptor.label),
-        layout: descriptor.layout.as_ref().map(|v| v.id),
+        layout: descriptor.layout.as_ref().map(|v| v.raw.clone()),
         vertex: wgc::pipeline::VertexState {
             stage: wgc::pipeline::ProgrammableStageDescriptor {
                 module: descriptor
@@ -2272,7 +2089,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
                     .module
                     .as_ref()
                     .expect("invalid vertex shader module for vertex state")
-                    .id
+                    .raw
+                    .clone()
                     .expect("invalid vertex shader module for vertex state"),
                 entry_point: string_view_into_label(descriptor.vertex.entryPoint),
                 constants: make_slice(descriptor.vertex.constants, descriptor.vertex.constantCount)
@@ -2369,7 +2187,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
                         .module
                         .as_ref()
                         .expect("invalid fragment shader module for render pipeline descriptor")
-                        .id
+                        .raw
+                        .clone()
                         .expect("invalid fragment shader module for render pipeline descriptor"),
                     entry_point: string_view_into_label(fragment.entryPoint),
                     constants: make_slice(fragment.constants, fragment.constantCount)
@@ -2407,24 +2226,12 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
         cache: render_cache,
     };
 
-    let (render_pipeline_id, error) = context.device_create_render_pipeline(device_id, &desc, None);
-    if let Some(cause) = error {
-        if let wgc::pipeline::CreateRenderPipelineError::Internal { stage, ref error } = cause {
-            log::error!("Shader translation error for stage {:?}: {}", stage, error);
-            log::error!("Please report it to https://github.com/gfx-rs/wgpu");
-        }
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateRenderPipeline",
-        );
-    }
+    // wgpu-core logs shader translation (internal) errors and reports the
+    // failure to the device itself.
+    let render_pipeline = device.raw.create_render_pipeline(desc.into());
 
     Arc::into_raw(Arc::new(WGPURenderPipelineImpl {
-        context: context.clone(),
-        id: render_pipeline_id,
-        error_sink: error_sink.clone(),
+        raw: render_pipeline,
     }))
 }
 
@@ -2433,20 +2240,21 @@ pub unsafe extern "C" fn wgpuDeviceCreateMeshPipeline(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUMeshPipelineDescriptor>,
 ) -> native::WGPURenderPipeline {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     unsafe fn get_mesh_extras(
         _desc: &native::WGPUMeshPipelineDescriptor,
         extras: Option<&native::WGPUMeshPipelineDescriptorExtras>,
-    ) -> (Option<id::PipelineCacheId>, Option<NonZeroU32>, bool) {
+    ) -> (
+        Option<Arc<wgc::pipeline::PipelineCache>>,
+        Option<NonZeroU32>,
+        bool,
+    ) {
         (
             extras
                 .and_then(|e| unsafe { e.cache.as_ref() })
-                .map(|c| c.id),
+                .map(|c| c.raw.clone()),
             extras.and_then(|e| NonZeroU32::new(e.multiviewMask)),
             extras.is_some_and(|e| e.zeroInitializeWorkgroupMemory != 0),
         )
@@ -2466,7 +2274,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateMeshPipeline(
         wgc::pipeline::ProgrammableStageDescriptor {
             module: unsafe { state_module.as_ref() }
                 .expect("invalid shader module")
-                .id
+                .raw
+                .clone()
                 .expect("invalid shader module id"),
             entry_point: unsafe { string_view_into_label(state_entry_point) },
             constants: make_slice(state_constants, state_constant_count)
@@ -2506,7 +2315,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateMeshPipeline(
 
     let desc = wgc::pipeline::MeshPipelineDescriptor {
         label: string_view_into_label(descriptor.label),
-        layout: descriptor.layout.as_ref().map(|v| v.id),
+        layout: descriptor.layout.as_ref().map(|v| v.raw.clone()),
         task,
         mesh,
         primitive: {
@@ -2560,7 +2369,8 @@ pub unsafe extern "C" fn wgpuDeviceCreateMeshPipeline(
                         .module
                         .as_ref()
                         .expect("invalid fragment shader module")
-                        .id
+                        .raw
+                        .clone()
                         .expect("invalid fragment shader module id"),
                     entry_point: string_view_into_label(fragment.entryPoint),
                     constants: make_slice(fragment.constants, fragment.constantCount)
@@ -2598,24 +2408,13 @@ pub unsafe extern "C" fn wgpuDeviceCreateMeshPipeline(
         cache: mesh_cache,
     };
 
-    let (render_pipeline_id, error) = context.device_create_mesh_pipeline(device_id, &desc, None);
-    if let Some(cause) = error {
-        if let wgc::pipeline::CreateRenderPipelineError::Internal { stage, ref error } = cause {
-            log::error!("Shader translation error for stage {:?}: {}", stage, error);
-            log::error!("Please report it to https://github.com/gfx-rs/wgpu");
-        }
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateMeshPipeline",
-        );
-    }
+    // Mesh pipelines go through the same wgpu-core entry point as render
+    // pipelines; it logs shader translation (internal) errors and reports the
+    // failure to the device itself.
+    let render_pipeline = device.raw.create_render_pipeline(desc.into());
 
     Arc::into_raw(Arc::new(WGPURenderPipelineImpl {
-        context: context.clone(),
-        id: render_pipeline_id,
-        error_sink: error_sink.clone(),
+        raw: render_pipeline,
     }))
 }
 
@@ -2624,10 +2423,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateSampler(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUSamplerDescriptor>,
 ) -> native::WGPUSampler {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
 
     let desc = match descriptor {
         Some(descriptor) => wgc::resource::SamplerDescriptor {
@@ -2674,15 +2470,9 @@ pub unsafe extern "C" fn wgpuDeviceCreateSampler(
         },
     };
 
-    let (sampler_id, error) = context.device_create_sampler(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateSampler");
-    }
+    let sampler = device.raw.create_sampler(&desc);
 
-    Arc::into_raw(Arc::new(WGPUSamplerImpl {
-        context: context.clone(),
-        id: sampler_id,
-    }))
+    Arc::into_raw(Arc::new(WGPUSamplerImpl { raw: sampler }))
 }
 
 unsafe fn create_shader_module_impl(
@@ -2691,10 +2481,7 @@ unsafe fn create_shader_module_impl(
     runtime_checks: wgt::ShaderRuntimeChecks,
     fn_ident: &'static str,
 ) -> native::WGPUShaderModule {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let desc_label = string_view_into_label(descriptor.label);
@@ -2707,11 +2494,10 @@ unsafe fn create_shader_module_impl(
     ) {
         Ok(source) => source,
         Err(cause) => {
-            handle_error(error_sink, cause, desc_label, fn_ident);
+            handle_error(&device.raw, cause, desc_label, fn_ident);
 
             return Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
-                context: context.clone(),
-                id: None,
+                raw: None,
                 compilation_messages: vec![],
             }));
         }
@@ -2722,49 +2508,45 @@ unsafe fn create_shader_module_impl(
         runtime_checks,
     };
 
-    let (shader_module_id, error) =
-        context.device_create_shader_module(device_id, &desc, source, None);
-    let compilation_messages = if let Some(ref cause) = error {
-        let (line_num, line_pos, offset, length): (u64, u64, u64, u64) = {
-            #[cfg(feature = "wgsl")]
-            {
-                if let wgc::pipeline::CreateShaderModuleError::Parsing(e) = cause {
-                    e.inner
-                        .location(&e.source)
-                        .map(|l| {
-                            (
-                                l.line_number as u64,
-                                l.line_position as u64,
-                                l.offset as u64,
-                                l.length as u64,
-                            )
-                        })
-                        .unwrap_or((0, 0, 0, 0))
-                } else {
-                    (0, 0, 0, 0)
-                }
+    // wgpu-core reports a creation error to the device itself and no longer
+    // returns it, so the compilation messages can only come from the module's
+    // own compilation info.
+    let shader_module = device.raw.create_shader_module(&desc, source);
+    let compilation_messages = shader_module
+        .compilation_info()
+        .messages
+        .iter()
+        .map(|message| {
+            let (line_num, line_pos, offset, length): (u64, u64, u64, u64) = message
+                .location
+                .map(|l| {
+                    (
+                        l.line_number as u64,
+                        l.line_position as u64,
+                        l.offset as u64,
+                        l.length as u64,
+                    )
+                })
+                .unwrap_or((0, 0, 0, 0));
+            CompilationMessage {
+                message: message.message.clone(),
+                message_type: match message.message_type {
+                    wgt::CompilationMessageType::Error => native::WGPUCompilationMessageType_Error,
+                    wgt::CompilationMessageType::Warning => {
+                        native::WGPUCompilationMessageType_Warning
+                    }
+                    wgt::CompilationMessageType::Info => native::WGPUCompilationMessageType_Info,
+                },
+                line_num,
+                line_pos,
+                offset,
+                length,
             }
-            #[cfg(not(feature = "wgsl"))]
-            (0, 0, 0, 0)
-        };
-        vec![CompilationMessage {
-            message: format!("{cause}"),
-            message_type: native::WGPUCompilationMessageType_Error,
-            line_num,
-            line_pos,
-            offset,
-            length,
-        }]
-    } else {
-        vec![]
-    };
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, fn_ident);
-    }
+        })
+        .collect();
 
     Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
-        context: context.clone(),
-        id: Some(shader_module_id),
+        raw: Some(shader_module),
         compilation_messages,
     }))
 }
@@ -2801,10 +2583,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateTexture(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUTextureDescriptor>,
 ) -> native::WGPUTexture {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let desc = wgt::TextureDescriptor {
@@ -2825,17 +2604,14 @@ pub unsafe extern "C" fn wgpuDeviceCreateTexture(
                 conv::map_texture_format(*v).expect("invalid view format for texture descriptor")
             })
             .collect(),
+        // Inferred by wgpu-core from the dimension and layer count.
+        texture_binding_view_dimension: None,
     };
 
-    let (texture_id, error) = context.device_create_texture(device_id, &desc, None);
-    if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateTexture");
-    }
+    let texture = device.raw.create_texture(&desc);
 
     Arc::into_raw(Arc::new(WGPUTextureImpl {
-        context: context.clone(),
-        id: texture_id,
-        error_sink: error_sink.clone(),
+        raw: texture,
         surface: None,
         data: TextureData {
             usage: descriptor.usage,
