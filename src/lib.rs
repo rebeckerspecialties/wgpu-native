@@ -4961,27 +4961,21 @@ pub unsafe extern "C-unwind" fn wgpuQueueSubmitForIndex(
     command_count: usize,
     commands: *const native::WGPUCommandBuffer,
 ) -> native::WGPUSubmissionIndex {
-    let (queue_id, context, error_sink) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context, &queue.error_sink)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
 
     let command_buffers = make_slice(commands, command_count)
         .iter()
         .map(|command_buffer| {
-            let command_buffer = command_buffer.as_ref().expect("invalid command buffer");
-            command_buffer.open.store(true, atomic::Ordering::SeqCst);
-            command_buffer.id
+            command_buffer
+                .as_ref()
+                .expect("invalid command buffer")
+                .raw
+                .clone()
         })
         .collect::<SmallVec<[_; 4]>>();
 
-    match context.queue_submit(queue_id, &command_buffers) {
-        Ok(submission_index) => submission_index,
-        Err(cause) => {
-            handle_error(error_sink, cause.1, None, "wgpuQueueSubmitForIndex");
-            0
-        }
-    }
+    // wgpu-core reports a failed submission itself.
+    queue.raw.submit(&command_buffers).unwrap_or(0)
 }
 
 /// `timeout_ns`: max nanoseconds to wait when `wait` is true; `0` means no timeout.
@@ -4992,10 +4986,7 @@ pub unsafe extern "C-unwind" fn wgpuDevicePoll(
     submission_index: Option<&native::WGPUSubmissionIndex>,
     timeout_ns: u64,
 ) -> native::WGPUNativePollStatus {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
 
     let maintain = match wait != 0 {
         true => wgt::PollType::Wait {
@@ -5005,7 +4996,7 @@ pub unsafe extern "C-unwind" fn wgpuDevicePoll(
         false => wgt::PollType::Poll,
     };
 
-    match context.device_poll(device_id, maintain) {
+    match device.raw.poll(maintain) {
         Ok(wgt::PollStatus::QueueEmpty) => native::WGPUNativePollStatus_QueueEmpty,
         Ok(wgt::PollStatus::WaitSucceeded) => native::WGPUNativePollStatus_WaitSucceeded,
         Ok(wgt::PollStatus::Poll) => native::WGPUNativePollStatus_Poll,
@@ -5023,10 +5014,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModulePassthrough(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUShaderModuleDescriptorPassthrough>,
 ) -> native::WGPUShaderModule {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid descriptor");
 
     let desc_label = string_view_into_label(descriptor.label);
@@ -5068,7 +5056,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModulePassthrough(
     };
 
     let desc = wgc::pipeline::ShaderModuleDescriptorPassthrough {
-        label: desc_label.to_owned(),
+        label: desc_label,
         entry_points: Cow::Owned(entry_points),
         spirv,
         dxil,
@@ -5079,32 +5067,41 @@ pub unsafe extern "C" fn wgpuDeviceCreateShaderModulePassthrough(
         wgsl: None,
     };
 
-    let (shader_module_id, error) =
-        context.device_create_shader_module_passthrough(device_id, &desc, None);
-    let compilation_messages = if let Some(ref cause) = error {
-        vec![CompilationMessage {
-            message: format!("{cause}"),
-            message_type: native::WGPUCompilationMessageType_Error,
-            line_num: 0,
-            line_pos: 0,
-            offset: 0,
-            length: 0,
-        }]
-    } else {
-        vec![]
-    };
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            desc_label,
-            "wgpuDeviceCreateShaderModulePassthrough",
-        );
-    }
+    // wgpu-core reports a creation error itself and keeps it as the module's compilation info.
+    let shader_module = device.raw.create_shader_module_passthrough(&desc);
+    let compilation_messages = shader_module
+        .compilation_info()
+        .messages
+        .iter()
+        .map(|message| {
+            let (line_num, line_pos, offset, length) =
+                message.location.map_or((0, 0, 0, 0), |location| {
+                    (
+                        location.line_number as u64,
+                        location.line_position as u64,
+                        location.offset as u64,
+                        location.length as u64,
+                    )
+                });
+            CompilationMessage {
+                message: message.message.clone(),
+                message_type: match message.message_type {
+                    wgt::CompilationMessageType::Error => native::WGPUCompilationMessageType_Error,
+                    wgt::CompilationMessageType::Warning => {
+                        native::WGPUCompilationMessageType_Warning
+                    }
+                    wgt::CompilationMessageType::Info => native::WGPUCompilationMessageType_Info,
+                },
+                line_num,
+                line_pos,
+                offset,
+                length,
+            }
+        })
+        .collect();
 
     Arc::into_raw(Arc::new(WGPUShaderModuleImpl {
-        context: context.clone(),
-        id: Some(shader_module_id),
+        raw: Some(shader_module),
         compilation_messages,
     }))
 }
@@ -5119,18 +5116,7 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderSetImmediates(
     let pass = pass.as_ref().expect("invalid render pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .render_pass_set_immediates(encoder, offset, make_slice(data, size as usize))
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderSetImmediates",
-        ),
-    }
+    encoder.set_immediates(offset, make_slice(data, size as usize));
 }
 
 #[no_mangle]
@@ -5143,18 +5129,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderSetImmediates(
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .compute_pass_set_immediates(encoder, offset, make_slice(data, size as usize))
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderSetImmediates",
-        ),
-    }
+    encoder.set_immediates(offset, make_slice(data, size as usize));
 }
 
 #[no_mangle]
@@ -5169,13 +5144,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetImmediates(
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    if let Err(cause) = bundle.context.render_bundle_encoder_set_immediates(
-        encoder,
-        offset,
-        make_slice(data, size as usize),
-    ) {
-        handle_error_fatal(cause, "wgpuRenderBundleEncoderSetImmediates");
-    }
+    encoder.set_immediates(offset, make_slice(data, size as usize));
 }
 
 #[no_mangle]
@@ -5186,21 +5155,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawIndirect(
     count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .render_pass_multi_draw_indirect(encoder, buffer_id, offset, count)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawIndirect",
-        ),
-    }
+    encoder.multi_draw_indirect(buffer.clone(), offset, count);
 }
 
 #[no_mangle]
@@ -5211,21 +5169,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawIndexedIndirect(
     count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .render_pass_multi_draw_indexed_indirect(encoder, buffer_id, offset, count)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawIndexedIndirect",
-        ),
-    }
+    encoder.multi_draw_indexed_indirect(buffer.clone(), offset, count);
 }
 
 #[no_mangle]
@@ -5238,26 +5185,17 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawIndirectCount(
     max_count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
-    let count_buffer_id = count_buffer.as_ref().expect("invalid count buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
+    let count_buffer = &count_buffer.as_ref().expect("invalid count buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.render_pass_multi_draw_indirect_count(
-        encoder,
-        buffer_id,
+    encoder.multi_draw_indirect_count(
+        buffer.clone(),
         offset,
-        count_buffer_id,
+        count_buffer.clone(),
         count_buffer_offset,
         max_count,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawIndirectCount",
-        ),
-    }
+    );
 }
 
 #[no_mangle]
@@ -5270,26 +5208,17 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawIndexedIndirectCount(
     max_count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
-    let count_buffer_id = count_buffer.as_ref().expect("invalid count buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
+    let count_buffer = &count_buffer.as_ref().expect("invalid count buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.render_pass_multi_draw_indexed_indirect_count(
-        encoder,
-        buffer_id,
+    encoder.multi_draw_indexed_indirect_count(
+        buffer.clone(),
         offset,
-        count_buffer_id,
+        count_buffer.clone(),
         count_buffer_offset,
         max_count,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawIndexedIndirectCount",
-        ),
-    }
+    );
 }
 
 #[no_mangle]
@@ -5302,20 +5231,7 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderDrawMeshTasks(
     let pass = pass.as_ref().expect("invalid render pass");
     let encoder = pass.encoder.as_mut().expect("invalid render pass encoder");
 
-    match pass.context.render_pass_draw_mesh_tasks(
-        encoder,
-        group_count_x,
-        group_count_y,
-        group_count_z,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderDrawMeshTasks",
-        ),
-    }
+    encoder.draw_mesh_tasks(group_count_x, group_count_y, group_count_z);
 }
 
 #[no_mangle]
@@ -5325,21 +5241,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderDrawMeshTasksIndirect(
     offset: u64,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid render pass encoder");
 
-    match pass
-        .context
-        .render_pass_draw_mesh_tasks_indirect(encoder, buffer_id, offset)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderDrawMeshTasksIndirect",
-        ),
-    }
+    encoder.draw_mesh_tasks_indirect(buffer.clone(), offset);
 }
 
 #[no_mangle]
@@ -5350,21 +5255,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawMeshTasksIndirect(
     count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid render pass encoder");
 
-    match pass
-        .context
-        .render_pass_multi_draw_mesh_tasks_indirect(encoder, buffer_id, offset, count)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawMeshTasksIndirect",
-        ),
-    }
+    encoder.multi_draw_mesh_tasks_indirect(buffer.clone(), offset, count);
 }
 
 #[no_mangle]
@@ -5377,28 +5271,17 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderMultiDrawMeshTasksIndirectCount(
     max_count: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
-    let count_buffer_id = count_buffer.as_ref().expect("invalid count buffer").id;
+    let buffer = &buffer.as_ref().expect("invalid buffer").raw;
+    let count_buffer = &count_buffer.as_ref().expect("invalid count buffer").raw;
     let encoder = pass.encoder.as_mut().expect("invalid render pass encoder");
 
-    match pass
-        .context
-        .render_pass_multi_draw_mesh_tasks_indirect_count(
-            encoder,
-            buffer_id,
-            offset,
-            count_buffer_id,
-            count_buffer_offset,
-            max_count,
-        ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderMultiDrawMeshTasksIndirectCount",
-        ),
-    }
+    encoder.multi_draw_mesh_tasks_indirect_count(
+        buffer.clone(),
+        offset,
+        count_buffer.clone(),
+        count_buffer_offset,
+        max_count,
+    );
 }
 
 #[no_mangle]
@@ -5408,22 +5291,10 @@ pub unsafe extern "C" fn wgpuComputePassEncoderBeginPipelineStatisticsQuery(
     query_index: u32,
 ) {
     let pass = pass.as_ref().expect("invalid compute pass");
-    let query_set_id = query_set.as_ref().expect("invalid query set").id;
+    let query_set = &query_set.as_ref().expect("invalid query set").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.compute_pass_begin_pipeline_statistics_query(
-        encoder,
-        query_set_id,
-        query_index,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderBeginPipelineStatisticsQuery",
-        ),
-    }
+    encoder.begin_pipeline_statistics_query(query_set.clone(), query_index);
 }
 
 #[no_mangle]
@@ -5433,18 +5304,7 @@ pub unsafe extern "C" fn wgpuComputePassEncoderEndPipelineStatisticsQuery(
     let pass = pass.as_ref().expect("invalid compute pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .compute_pass_end_pipeline_statistics_query(encoder)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderEndPipelineStatisticsQuery",
-        ),
-    }
+    encoder.end_pipeline_statistics_query();
 }
 
 #[no_mangle]
@@ -5454,22 +5314,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderBeginPipelineStatisticsQuery(
     query_index: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let query_set_id = query_set.as_ref().expect("invalid query set").id;
+    let query_set = &query_set.as_ref().expect("invalid query set").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass.context.render_pass_begin_pipeline_statistics_query(
-        encoder,
-        query_set_id,
-        query_index,
-    ) {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderBeginPipelineStatisticsQuery",
-        ),
-    }
+    encoder.begin_pipeline_statistics_query(query_set.clone(), query_index);
 }
 
 #[no_mangle]
@@ -5479,18 +5327,7 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderEndPipelineStatisticsQuery(
     let pass = pass.as_ref().expect("invalid render pass");
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .render_pass_end_pipeline_statistics_query(encoder)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderEndPipelineStatisticsQuery",
-        ),
-    }
+    encoder.end_pipeline_statistics_query();
 }
 
 #[no_mangle]
@@ -5500,21 +5337,10 @@ pub unsafe extern "C" fn wgpuComputePassEncoderWriteTimestamp(
     query_index: u32,
 ) {
     let pass = pass.as_ref().expect("invalid compute pass");
-    let query_set_id = query_set.as_ref().expect("invalid query set").id;
+    let query_set = &query_set.as_ref().expect("invalid query set").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .compute_pass_write_timestamp(encoder, query_set_id, query_index)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuComputePassEncoderWriteTimestamp",
-        ),
-    }
+    encoder.write_timestamp(query_set.clone(), query_index);
 }
 
 #[no_mangle]
@@ -5524,21 +5350,10 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderWriteTimestamp(
     query_index: u32,
 ) {
     let pass = pass.as_ref().expect("invalid render pass");
-    let query_set_id = query_set.as_ref().expect("invalid query set").id;
+    let query_set = &query_set.as_ref().expect("invalid query set").raw;
     let encoder = pass.encoder.as_mut().expect("invalid compute pass encoder");
 
-    match pass
-        .context
-        .render_pass_write_timestamp(encoder, query_set_id, query_index)
-    {
-        Ok(()) => (),
-        Err(cause) => handle_error(
-            &pass.error_sink,
-            cause,
-            None,
-            "wgpuRenderPassEncoderWriteTimestamp",
-        ),
-    }
+    encoder.write_timestamp(query_set.clone(), query_index);
 }
 
 // Blas methods
@@ -5566,9 +5381,6 @@ pub unsafe extern "C" fn wgpuBlasPrepareCompactAsync(
     callback_info: native::WGPUBlasCompactCallbackInfo,
 ) {
     let blas = blas.as_ref().expect("invalid blas");
-    let blas_id = blas.id;
-    let context = &blas.context;
-    let error_sink = &blas.error_sink;
 
     let closure: Option<wgc::resource::BlasCompactCallback> =
         callback_info.callback.map(|callback| {
@@ -5580,15 +5392,20 @@ pub unsafe extern "C" fn wgpuBlasPrepareCompactAsync(
             closure
         });
 
-    if let Err(cause) = context.blas_prepare_compact_async(blas_id, closure) {
-        handle_error(error_sink, cause, None, "wgpuBlasPrepareCompactAsync");
+    if let Err(cause) = blas.raw.prepare_compact_async(closure) {
+        handle_error(
+            blas.raw.device(),
+            cause,
+            None,
+            "wgpuBlasPrepareCompactAsync",
+        );
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuBlasReadyForCompaction(blas: native::WGPUBlas) -> native::WGPUBool {
     let blas = blas.as_ref().expect("invalid blas");
-    blas.context.ready_for_compaction(blas.id).unwrap_or(false) as native::WGPUBool
+    blas.raw.ready_for_compaction().unwrap_or(false) as native::WGPUBool
 }
 
 // Tlas methods
@@ -5613,10 +5430,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateBlas(
     descriptor: Option<&native::WGPUBlasDescriptor>,
     sizes: native::WGPUBlasSizeDescriptors,
 ) -> native::WGPUBlas {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid blas descriptor");
 
     let desc = wgc::resource::BlasDescriptor {
@@ -5680,16 +5494,14 @@ pub unsafe extern "C" fn wgpuDeviceCreateBlas(
         panic!("WGPUBlasSizeDescriptors must set one of triangleDescriptors or aabbDescriptors");
     };
 
-    let (blas_id, handle, error) = context.device_create_blas(device_id, &desc, wgt_sizes, None);
+    let (blas, error) = device.raw.create_blas(&desc, wgt_sizes);
     if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateBlas");
+        handle_error(&device.raw, cause, desc.label, "wgpuDeviceCreateBlas");
     }
 
     Arc::into_raw(Arc::new(WGPUBlasImpl {
-        context: context.clone(),
-        id: blas_id,
-        handle,
-        error_sink: error_sink.clone(),
+        handle: blas.handle(),
+        raw: blas,
     }))
 }
 
@@ -5698,10 +5510,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateTlas(
     device: native::WGPUDevice,
     descriptor: Option<&native::WGPUTlasDescriptor>,
 ) -> native::WGPUTlas {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid tlas descriptor");
 
     let desc = wgc::resource::TlasDescriptor {
@@ -5711,15 +5520,12 @@ pub unsafe extern "C" fn wgpuDeviceCreateTlas(
         update_mode: map_acceleration_structure_update_mode(descriptor.updateMode),
     };
 
-    let (tlas_id, error) = context.device_create_tlas(device_id, &desc, None);
+    let (tlas, error) = device.raw.create_tlas(&desc);
     if let Some(cause) = error {
-        handle_error(error_sink, cause, desc.label, "wgpuDeviceCreateTlas");
+        handle_error(&device.raw, cause, desc.label, "wgpuDeviceCreateTlas");
     }
 
-    Arc::into_raw(Arc::new(WGPUTlasImpl {
-        context: context.clone(),
-        id: tlas_id,
-    }))
+    Arc::into_raw(Arc::new(WGPUTlasImpl { raw: tlas }))
 }
 
 #[no_mangle]
@@ -5729,10 +5535,7 @@ pub unsafe extern "C" fn wgpuDeviceCreateExternalTexture(
     planes: *const native::WGPUTextureView,
     plane_count: usize,
 ) -> native::WGPUExternalTexture {
-    let (device_id, context, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
     let descriptor = descriptor.expect("invalid external texture descriptor");
 
     let format = match descriptor.format {
@@ -5765,24 +5568,15 @@ pub unsafe extern "C" fn wgpuDeviceCreateExternalTexture(
         load_transform: descriptor.loadTransform,
     };
 
-    let plane_ids: Vec<id::TextureViewId> = make_slice(planes, plane_count)
+    let planes: Vec<Arc<wgc::resource::TextureView>> = make_slice(planes, plane_count)
         .iter()
-        .map(|tv| tv.as_ref().expect("invalid texture view plane").id)
+        .map(|tv| tv.as_ref().expect("invalid texture view plane").raw.clone())
         .collect();
 
-    let (et_id, error) = context.device_create_external_texture(device_id, &desc, &plane_ids, None);
-    if let Some(cause) = error {
-        handle_error(
-            error_sink,
-            cause,
-            desc.label,
-            "wgpuDeviceCreateExternalTexture",
-        );
-    }
+    let external_texture = device.raw.create_external_texture(&desc, &planes);
 
     Arc::into_raw(Arc::new(WGPUExternalTextureImpl {
-        context: context.clone(),
-        id: et_id,
+        raw: external_texture,
     }))
 }
 
@@ -5802,12 +5596,9 @@ pub unsafe extern "C" fn wgpuExternalTextureRelease(et: native::WGPUExternalText
 pub unsafe extern "C" fn wgpuDeviceGetInternalCounters(
     device: native::WGPUDevice,
 ) -> native::WGPUInternalCounters {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
 
-    let counters = context.device_get_internal_counters(device_id);
+    let counters = device.raw.get_internal_counters();
     let hal = &counters.hal;
     native::WGPUInternalCounters {
         hal: native::WGPUHalCounters {
@@ -5837,12 +5628,9 @@ pub unsafe extern "C" fn wgpuDeviceGetInternalCounters(
 pub unsafe extern "C" fn wgpuDeviceGetAllocatorReport(
     device: native::WGPUDevice,
 ) -> native::WGPUAllocatorReport {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, Arc::clone(&device.context))
-    };
+    let device = device.as_ref().expect("invalid device");
 
-    match context.device_generate_allocator_report(device_id) {
+    match device.raw.generate_allocator_report() {
         None => native::WGPUAllocatorReport {
             available: 0,
             allocations: std::ptr::null_mut(),
@@ -5917,24 +5705,17 @@ pub unsafe extern "C" fn wgpuQueueCompactBlas(
     queue: native::WGPUQueue,
     blas: native::WGPUBlas,
 ) -> native::WGPUBlas {
-    let (queue_id, context) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
     let blas = blas.as_ref().expect("invalid blas");
-    let blas_id = blas.id;
-    let error_sink = &blas.error_sink;
 
-    let (new_blas_id, handle, error) = context.queue_compact_blas(queue_id, blas_id, None);
+    let (new_blas, error) = queue.raw.compact_blas(&blas.raw);
     if let Some(cause) = error {
-        handle_error(error_sink, cause, None, "wgpuQueueCompactBlas");
+        handle_error(blas.raw.device(), cause, None, "wgpuQueueCompactBlas");
     }
 
     Arc::into_raw(Arc::new(WGPUBlasImpl {
-        context: context.clone(),
-        id: new_blas_id,
-        handle,
-        error_sink: error_sink.clone(),
+        handle: new_blas.handle(),
+        raw: new_blas,
     }))
 }
 
@@ -5949,28 +5730,19 @@ pub unsafe extern "C" fn wgpuCommandEncoderMarkAccelerationStructuresBuilt(
     tlases: *const native::WGPUTlas,
 ) {
     let encoder = encoder.as_ref().expect("invalid command encoder");
-    let error_sink = &encoder.error_sink;
 
-    let blas_ids: Vec<id::BlasId> = make_slice(blases, blas_count)
+    let blases: Vec<Arc<wgc::resource::Blas>> = make_slice(blases, blas_count)
         .iter()
-        .map(|b| b.as_ref().expect("invalid blas in mark built").id)
+        .map(|b| b.as_ref().expect("invalid blas in mark built").raw.clone())
         .collect();
-    let tlas_ids: Vec<id::TlasId> = make_slice(tlases, tlas_count)
+    let tlases: Vec<Arc<wgc::resource::Tlas>> = make_slice(tlases, tlas_count)
         .iter()
-        .map(|t| t.as_ref().expect("invalid tlas in mark built").id)
+        .map(|t| t.as_ref().expect("invalid tlas in mark built").raw.clone())
         .collect();
 
-    if let Err(cause) = encoder
-        .context
-        .command_encoder_mark_acceleration_structures_built(encoder.id, &blas_ids, &tlas_ids)
-    {
-        handle_error(
-            error_sink,
-            cause,
-            None,
-            "wgpuCommandEncoderMarkAccelerationStructuresBuilt",
-        );
-    }
+    encoder
+        .raw
+        .mark_acceleration_structures_built(&blases, &tlases);
 }
 
 #[no_mangle]
@@ -5982,9 +5754,6 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
     tlas_pkgs: *const native::WGPUTlasPackage,
 ) {
     let encoder = encoder.as_ref().expect("invalid command encoder");
-    let encoder_id = encoder.id;
-    let context = &encoder.context;
-    let error_sink = &encoder.error_sink;
 
     let blas_raw = make_slice(blas_entries, blas_entry_count);
     let tlas_raw = make_slice(tlas_pkgs, tlas_pkg_count);
@@ -6045,28 +5814,17 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
         })
         .collect();
 
-    type TlasInstEntry = Option<(id::BlasId, [f32; 12], u32, u8)>;
-    // Pre-allocate owned TLAS instance data so we can hand out transform references.
-    let tlas_inst_storage: Vec<Vec<TlasInstEntry>> = tlas_raw
-        .iter()
-        .map(|pkg| {
-            make_slice(pkg.instances, pkg.instanceCount)
-                .iter()
-                .map(|inst| {
-                    inst.blas
-                        .as_ref()
-                        .map(|blas| (blas.id, inst.transform, inst.customData, inst.mask))
-                })
-                .collect()
-        })
-        .collect();
-
     let blas_iter = blas_raw
         .iter()
         .zip(tri_size_storage.iter())
         .zip(aabb_size_storage.iter())
         .map(|((entry, tri_sizes), aabb_sizes)| {
-            let blas_id = entry.blas.as_ref().expect("invalid blas in build entry").id;
+            let blas = entry
+                .blas
+                .as_ref()
+                .expect("invalid blas in build entry")
+                .raw
+                .clone();
             let geometries = if entry.geometryKind == native::WGPUBlasGeometryKind_Triangles {
                 let tg_raw = make_slice(entry.triangleGeometries, entry.triangleGeometryCount);
                 let tgs: Vec<wgc::ray_tracing::BlasTriangleGeometry<'_>> = tg_raw
@@ -6074,9 +5832,14 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
                     .zip(tri_sizes.iter())
                     .map(|(tg, size)| wgc::ray_tracing::BlasTriangleGeometry {
                         size,
-                        vertex_buffer: tg.vertexBuffer.as_ref().expect("invalid vertex buffer").id,
-                        index_buffer: tg.indexBuffer.as_ref().map(|b| b.id),
-                        transform_buffer: tg.transformBuffer.as_ref().map(|b| b.id),
+                        vertex_buffer: tg
+                            .vertexBuffer
+                            .as_ref()
+                            .expect("invalid vertex buffer")
+                            .raw
+                            .clone(),
+                        index_buffer: tg.indexBuffer.as_ref().map(|b| b.raw.clone()),
+                        transform_buffer: tg.transformBuffer.as_ref().map(|b| b.raw.clone()),
                         first_vertex: tg.firstVertex,
                         vertex_stride: tg.vertexStride,
                         first_index: if tg.indexBuffer.is_null() {
@@ -6100,7 +5863,12 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
                     .map(|(ag, size)| wgc::ray_tracing::BlasAabbGeometry {
                         size,
                         stride: ag.stride,
-                        aabb_buffer: ag.aabbBuffer.as_ref().expect("invalid aabb buffer").id,
+                        aabb_buffer: ag
+                            .aabbBuffer
+                            .as_ref()
+                            .expect("invalid aabb buffer")
+                            .raw
+                            .clone(),
                         primitive_offset: ag.primitiveOffset,
                     })
                     .collect();
@@ -6108,48 +5876,42 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
             } else {
                 panic!("unknown WGPUBlasGeometryKind: {}", entry.geometryKind)
             };
-            wgc::ray_tracing::BlasBuildEntry {
-                blas: blas_id,
-                geometries,
-            }
+            wgc::ray_tracing::BlasBuildEntry { blas, geometries }
         });
 
-    let tlas_iter = tlas_raw
+    let tlases: Vec<wgc::ray_tracing::ArcTlasPackage> = tlas_raw
         .iter()
-        .zip(tlas_inst_storage.iter())
-        .map(|(pkg, owned_insts)| {
-            let tlas_id = pkg.tlas.as_ref().expect("invalid tlas in package").id;
-            let instances: Vec<Option<wgc::ray_tracing::TlasInstance<'_>>> = owned_insts
+        .map(|pkg| {
+            let tlas = pkg
+                .tlas
+                .as_ref()
+                .expect("invalid tlas in package")
+                .raw
+                .clone();
+            let instances = make_slice(pkg.instances, pkg.instanceCount)
                 .iter()
                 .map(|inst| {
-                    inst.as_ref()
-                        .map(|(blas_id, transform, custom_data, mask)| {
-                            wgc::ray_tracing::TlasInstance {
-                                blas: *blas_id,
-                                transform,
-                                custom_data: *custom_data,
-                                mask: *mask,
-                            }
+                    inst.blas
+                        .as_ref()
+                        .map(|blas| wgc::ray_tracing::ArcTlasInstance {
+                            blas: blas.raw.clone(),
+                            transform: inst.transform,
+                            custom_data: inst.customData,
+                            mask: inst.mask,
+                            // WGPUTlasInstance has no intersection index; 0 is wgpu's default.
+                            intersection_index: 0,
                         })
                 })
                 .collect();
-            wgc::ray_tracing::TlasPackage {
-                tlas: tlas_id,
-                instances: Box::new(instances.into_iter()),
+            wgc::ray_tracing::ArcTlasPackage {
+                tlas,
+                instances,
                 lowest_unmodified: pkg.lowestUnmodified,
             }
-        });
+        })
+        .collect();
 
-    if let Err(cause) =
-        context.command_encoder_build_acceleration_structures(encoder_id, blas_iter, tlas_iter)
-    {
-        handle_error(
-            error_sink,
-            cause,
-            None,
-            "wgpuCommandEncoderBuildAccelerationStructures",
-        );
-    }
+    encoder.raw.build_acceleration_structures(blas_iter, tlases);
 }
 
 #[no_mangle]
@@ -6168,7 +5930,7 @@ pub unsafe extern "C" fn wgpuDeviceGetAdapterInfo(
     let device = device.as_ref().expect("invalid device");
     let info = adapter_info.expect("invalid return pointer \"adapterInfo\"");
 
-    let result = device.context.device_adapter_info(device.id);
+    let result = device.raw.adapter_info();
 
     info.vendor = utils::str_into_owned_string_view(&result.driver);
     info.architecture = EMPTY_STRING;
