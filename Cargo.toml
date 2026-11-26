@@ -9,7 +9,7 @@ authors = [
 	"Rajesh Malviya <rajveer0malviya@gmail.com>",
 ]
 edition = "2021"
-rust-version = "1.93"
+rust-version = "1.95"
 description = "Native WebGPU implementation based on wgpu-core"
 homepage = "https://github.com/gfx-rs/wgpu-native"
 repository = "https://github.com/gfx-rs/wgpu-native"
@@ -25,27 +25,27 @@ resolver = "2"
 [workspace.dependencies.wgpu]
 package = "wgpu"
 git = "https://github.com/gfx-rs/wgpu.git"
-rev = "1a3a4cc27d8082dfd07beaf76dcf3dfb78dda321"
+rev = "60cef2be828e03ba54e2e1598001b4625c0c2163"
 
 [workspace.dependencies.wgc]
 package = "wgpu-core"
 git = "https://github.com/gfx-rs/wgpu.git"
-rev = "1a3a4cc27d8082dfd07beaf76dcf3dfb78dda321"
+rev = "60cef2be828e03ba54e2e1598001b4625c0c2163"
 
 [workspace.dependencies.wgt]
 package = "wgpu-types"
 git = "https://github.com/gfx-rs/wgpu.git"
-rev = "1a3a4cc27d8082dfd07beaf76dcf3dfb78dda321"
+rev = "60cef2be828e03ba54e2e1598001b4625c0c2163"
 
 [workspace.dependencies.hal]
 package = "wgpu-hal"
 git = "https://github.com/gfx-rs/wgpu.git"
-rev = "1a3a4cc27d8082dfd07beaf76dcf3dfb78dda321"
+rev = "60cef2be828e03ba54e2e1598001b4625c0c2163"
 
 [workspace.dependencies.naga]
 package = "naga"
 git = "https://github.com/gfx-rs/wgpu.git"
-rev = "1a3a4cc27d8082dfd07beaf76dcf3dfb78dda321"
+rev = "60cef2be828e03ba54e2e1598001b4625c0c2163"
 
 [lib]
 crate-type = ["cdylib", "rlib", "staticlib"]

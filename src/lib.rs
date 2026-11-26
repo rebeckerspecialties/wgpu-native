@@ -29,7 +29,8 @@ use utils::{
 };
 use wgc::{
     command::{ComputePass, RenderPass},
-    id, resource, Label,
+    resource::{self, ParentDevice as _},
+    Label,
 };
 
 use crate::conv::map_primitive_state;
@@ -49,45 +50,20 @@ pub mod native {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
-pub type Context = wgc::global::Global;
+/// The wgpu-core instance. Resources are held as `Arc`s of wgpu-core's own
+/// types; wgpu-core no longer has an id-based `Global`.
+pub type Context = wgc::instance::Instance;
 
 pub struct WGPUAdapterImpl {
-    context: Arc<Context>,
-    id: id::AdapterId,
-}
-impl Drop for WGPUAdapterImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.adapter_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::instance::Adapter>,
 }
 
 pub struct WGPUBindGroupImpl {
-    context: Arc<Context>,
-    id: id::BindGroupId,
-}
-impl Drop for WGPUBindGroupImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.bind_group_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::binding_model::BindGroup>,
 }
 
 pub struct WGPUBindGroupLayoutImpl {
-    context: Arc<Context>,
-    id: id::BindGroupLayoutId,
-}
-impl Drop for WGPUBindGroupLayoutImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.bind_group_layout_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::binding_model::BindGroupLayout>,
 }
 
 struct BufferData {
@@ -95,54 +71,21 @@ struct BufferData {
     size: u64,
 }
 pub struct WGPUBufferImpl {
-    context: Arc<Context>,
-    id: id::BufferId,
-    error_sink: ErrorSink,
+    raw: Arc<wgc::resource::Buffer>,
     data: BufferData,
     map_state: Arc<atomic::AtomicU32>,
 }
-impl Drop for WGPUBufferImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.buffer_drop(self.id);
-        }
-    }
-}
 
 pub struct WGPUCommandBufferImpl {
-    context: Arc<Context>,
-    id: id::CommandBufferId,
-    open: atomic::AtomicBool,
-}
-impl Drop for WGPUCommandBufferImpl {
-    fn drop(&mut self) {
-        if self.open.load(atomic::Ordering::SeqCst) && !thread::panicking() {
-            let context = &self.context;
-            context.command_buffer_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::command::CommandBuffer>,
 }
 
 pub struct WGPUCommandEncoderImpl {
-    context: Arc<Context>,
-    id: id::CommandEncoderId,
-    error_sink: ErrorSink,
-    open: atomic::AtomicBool,
-}
-impl Drop for WGPUCommandEncoderImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.command_encoder_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::command::CommandEncoder>,
 }
 
 pub struct WGPUComputePassEncoderImpl {
-    context: Arc<Context>,
     encoder: *mut ComputePass,
-    error_sink: ErrorSink,
 }
 impl Drop for WGPUComputePassEncoderImpl {
     fn drop(&mut self) {
@@ -156,50 +99,21 @@ unsafe impl Send for WGPUComputePassEncoderImpl {}
 unsafe impl Sync for WGPUComputePassEncoderImpl {}
 
 pub struct WGPUComputePipelineImpl {
-    context: Arc<Context>,
-    id: id::ComputePipelineId,
-    error_sink: ErrorSink,
-}
-impl Drop for WGPUComputePipelineImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.compute_pipeline_drop(self.id);
-        }
-    }
-}
-
-struct QueueId {
-    context: Arc<Context>,
-    id: id::QueueId,
-}
-impl Drop for QueueId {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.queue_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::pipeline::ComputePipeline>,
 }
 
 pub struct WGPUDeviceImpl {
-    context: Arc<Context>,
-    id: id::DeviceId,
-    queue: Arc<QueueId>,
-    error_sink: ErrorSink,
+    raw: Arc<wgc::device::Device>,
+    queue: Arc<wgc::device::queue::Queue>,
 }
 impl Drop for WGPUDeviceImpl {
     fn drop(&mut self) {
         if !thread::panicking() {
-            let context = &self.context;
-
             // pre v27 this would wait for 60 seconds instead of waiting indefinitely
-            match context.device_poll(self.id, wgt::PollType::wait_indefinitely()) {
+            match self.raw.poll(wgt::PollType::wait_indefinitely()) {
                 Ok(_) => (),
                 Err(err) => handle_error_fatal(err, "WGPUDeviceImpl::drop"),
             }
-
-            context.device_drop(self.id);
         }
     }
 }
@@ -209,16 +123,7 @@ pub struct WGPUInstanceImpl {
 }
 
 pub struct WGPUPipelineLayoutImpl {
-    context: Arc<Context>,
-    id: id::PipelineLayoutId,
-}
-impl Drop for WGPUPipelineLayoutImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.pipeline_layout_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::binding_model::PipelineLayout>,
 }
 
 struct QuerySetData {
@@ -226,39 +131,19 @@ struct QuerySetData {
     query_count: u32,
 }
 pub struct WGPUQuerySetImpl {
-    context: Arc<Context>,
-    id: id::QuerySetId,
+    raw: Arc<wgc::resource::QuerySet>,
     data: QuerySetData,
-}
-impl Drop for WGPUQuerySetImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.query_set_drop(self.id);
-        }
-    }
 }
 
 pub struct WGPUQueueImpl {
-    queue: Arc<QueueId>,
-    error_sink: ErrorSink,
+    raw: Arc<wgc::device::queue::Queue>,
 }
 
 pub struct WGPURenderBundleImpl {
-    context: Arc<Context>,
-    id: id::RenderBundleId,
-}
-impl Drop for WGPURenderBundleImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.render_bundle_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::command::RenderBundle>,
 }
 
 pub struct WGPURenderBundleEncoderImpl {
-    context: Arc<Context>,
     encoder: *mut Option<*mut wgc::command::RenderBundleEncoder>,
 }
 impl Drop for WGPURenderBundleEncoderImpl {
@@ -276,9 +161,7 @@ unsafe impl Send for WGPURenderBundleEncoderImpl {}
 unsafe impl Sync for WGPURenderBundleEncoderImpl {}
 
 pub struct WGPURenderPassEncoderImpl {
-    context: Arc<Context>,
     encoder: *mut RenderPass,
-    error_sink: ErrorSink,
 }
 impl Drop for WGPURenderPassEncoderImpl {
     fn drop(&mut self) {
@@ -292,80 +175,28 @@ unsafe impl Send for WGPURenderPassEncoderImpl {}
 unsafe impl Sync for WGPURenderPassEncoderImpl {}
 
 pub struct WGPURenderPipelineImpl {
-    context: Arc<Context>,
-    id: id::RenderPipelineId,
-    error_sink: ErrorSink,
-}
-impl Drop for WGPURenderPipelineImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.render_pipeline_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::pipeline::RenderPipeline>,
 }
 
 pub struct WGPUPipelineCacheImpl {
-    context: Arc<Context>,
-    id: id::PipelineCacheId,
-}
-impl Drop for WGPUPipelineCacheImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            self.context.pipeline_cache_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::pipeline::PipelineCache>,
 }
 
 pub struct WGPUBlasImpl {
-    context: Arc<Context>,
-    id: id::BlasId,
+    raw: Arc<wgc::resource::Blas>,
     handle: Option<u64>,
-    error_sink: ErrorSink,
-}
-impl Drop for WGPUBlasImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            self.context.blas_drop(self.id);
-        }
-    }
 }
 
 pub struct WGPUExternalTextureImpl {
-    context: Arc<Context>,
-    id: id::ExternalTextureId,
-}
-impl Drop for WGPUExternalTextureImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            self.context.external_texture_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::resource::ExternalTexture>,
 }
 
 pub struct WGPUTlasImpl {
-    context: Arc<Context>,
-    id: id::TlasId,
-}
-impl Drop for WGPUTlasImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            self.context.tlas_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::resource::Tlas>,
 }
 
 pub struct WGPUSamplerImpl {
-    context: Arc<Context>,
-    id: id::SamplerId,
-}
-impl Drop for WGPUSamplerImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.sampler_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::resource::Sampler>,
 }
 
 pub struct CompilationMessage {
@@ -378,38 +209,19 @@ pub struct CompilationMessage {
 }
 
 pub struct WGPUShaderModuleImpl {
-    context: Arc<Context>,
-    id: Option<id::ShaderModuleId>,
+    raw: Option<Arc<wgc::pipeline::ShaderModule>>,
     compilation_messages: Vec<CompilationMessage>,
-}
-impl Drop for WGPUShaderModuleImpl {
-    fn drop(&mut self) {
-        if let Some(id) = self.id {
-            if !thread::panicking() {
-                let context = &self.context;
-                context.shader_module_drop(id);
-            }
-        }
-    }
 }
 
 struct SurfaceData {
-    error_sink: ErrorSink,
+    device: Arc<wgc::device::Device>,
     texture_data: TextureData,
-    acquired_texture: Option<id::TextureId>,
+    acquired_texture: Option<Arc<wgc::resource::Texture>>,
 }
 
 pub struct WGPUSurfaceImpl {
-    context: Arc<Context>,
-    id: id::SurfaceId,
+    raw: Arc<wgc::instance::Surface>,
     data: Mutex<Option<SurfaceData>>,
-}
-impl Drop for WGPUSurfaceImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            self.context.surface_drop(self.id);
-        }
-    }
 }
 
 #[derive(Copy, Clone)]
@@ -423,11 +235,9 @@ struct TextureData {
 }
 
 pub struct WGPUTextureImpl {
-    context: Arc<Context>,
-    id: id::TextureId,
-    error_sink: ErrorSink,
+    raw: Arc<wgc::resource::Texture>,
     data: TextureData,
-    // Keep the surface registry entry alive until its last texture is released.
+    // Keep the surface alive until its last texture is released.
     surface: Option<Arc<WGPUSurfaceImpl>>,
 }
 impl Drop for WGPUTextureImpl {
@@ -441,30 +251,24 @@ impl Drop for WGPUTextureImpl {
                 // A retained texture from an earlier presentation must never
                 // discard a newer acquisition. Serialize release with acquire,
                 // present, configure, and explicit discard on this surface.
-                if data.acquired_texture == Some(self.id) {
+                let is_current = data
+                    .acquired_texture
+                    .as_ref()
+                    .is_some_and(|acquired| Arc::ptr_eq(acquired, &self.raw));
+                if is_current {
                     data.acquired_texture = None;
-                    match self.context.surface_texture_discard(surface.id) {
+                    match surface.raw.discard() {
                         Ok(()) | Err(wgc::present::SurfaceError::TextureDestroyed) => (),
                         Err(cause) => handle_error_fatal(cause, "wgpuTextureRelease"),
                     }
                 }
             }
         }
-        self.context.texture_drop(self.id);
     }
 }
 
 pub struct WGPUTextureViewImpl {
-    context: Arc<Context>,
-    id: id::TextureViewId,
-}
-impl Drop for WGPUTextureViewImpl {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            let context = &self.context;
-            context.texture_view_drop(self.id);
-        }
-    }
+    raw: Arc<wgc::resource::TextureView>,
 }
 
 const NULL_FUTURE: native::WGPUFuture = native::WGPUFuture { id: 0 };
@@ -478,6 +282,7 @@ struct DeviceCallback<T> {
     userdata: utils::Userdata,
 }
 unsafe impl<T> Send for DeviceCallback<T> {}
+unsafe impl<T> Sync for DeviceCallback<T> {}
 
 type UncapturedErrorCallback = DeviceCallback<native::WGPUUncapturedErrorCallback>;
 type DeviceLostCallback = DeviceCallback<native::WGPUDeviceLostCallback>;
@@ -500,11 +305,16 @@ const DEFAULT_UNCAPTURED_ERROR_HANDLER: UncapturedErrorCallback = UncapturedErro
 
 unsafe extern "C" fn default_device_lost_handler(
     _device: *const native::WGPUDevice,
-    _reason: native::WGPUDeviceLostReason,
+    reason: native::WGPUDeviceLostReason,
     message: native::WGPUStringView,
     _userdata1: *mut ::std::os::raw::c_void,
     _userdata2: *mut ::std::os::raw::c_void,
 ) {
+    // wgpu-core also reports an intentional `wgpuDeviceDestroy` through the
+    // device-lost closure; only an unexpected loss is fatal by default.
+    if reason == native::WGPUDeviceLostReason_Destroyed {
+        return;
+    }
     let message = string_view_into_str(message).unwrap_or("");
     log::warn!("Handling wgpu device lost errors as fatal by default");
     panic!("wgpu device lost error:\n{message}\n");
@@ -514,130 +324,65 @@ const DEFAULT_DEVICE_LOST_HANDLER: DeviceLostCallback = DeviceLostCallback {
     userdata: utils::Userdata::NULL,
 };
 
-#[derive(Debug)]
-pub enum Error {
-    DeviceLost {
-        source: Box<dyn error::Error + Send + 'static>,
-    },
-    OutOfMemory {
-        source: Box<dyn error::Error + Send + 'static>,
-    },
-    Validation {
-        source: Box<dyn error::Error + Send + 'static>,
-        description: String,
-    },
-}
-
-impl error::Error for Error {
-    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        match self {
-            Error::DeviceLost { source } => Some(source.as_ref()),
-            Error::OutOfMemory { source } => Some(source.as_ref()),
-            Error::Validation { source, .. } => Some(source.as_ref()),
-        }
-    }
-}
-
-impl Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::DeviceLost { .. } => f.write_str("Device lost"),
-            Error::OutOfMemory { .. } => f.write_str("Out of Memory"),
-            Error::Validation { description, .. } => f.write_str(description),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd)]
-pub enum ErrorFilter {
-    /// Catch only out-of-memory errors.
-    OutOfMemory,
-    /// Catch only validation errors.
-    Validation,
-}
-
-type ErrorSink = Arc<Mutex<ErrorSinkRaw>>;
-
-struct ErrorScope {
-    error: Option<crate::Error>,
-    filter: crate::ErrorFilter,
-}
-
-struct ErrorSinkRaw {
-    scopes: Vec<ErrorScope>,
+/// Bridge wgpu-core's device error sink and device-lost closure to the C callbacks.
+///
+/// wgpu-core owns error scopes and the uncaptured-error handler since the
+/// id-based `Global` was removed, so wgpu-native no longer keeps a sink of its own.
+fn install_device_callbacks(
+    device: &Arc<WGPUDeviceImpl>,
     uncaptured_handler: UncapturedErrorCallback,
     device_lost_handler: DeviceLostCallback,
-    device: Weak<WGPUDeviceImpl>,
+) {
+    let weak = Arc::downgrade(device);
+    device
+        .raw
+        .on_uncaptured_error(Arc::new(move |err: wgt::error::Error| {
+            let Some(callback) = uncaptured_handler.callback else {
+                return;
+            };
+            let typ = map_error_type(&err);
+            let msg = err.to_string();
+            let device = weak.as_ptr();
+            unsafe {
+                callback(
+                    &device,
+                    typ,
+                    str_into_string_view(&msg),
+                    uncaptured_handler.userdata.get_1(),
+                    uncaptured_handler.userdata.get_2(),
+                )
+            };
+        }));
+
+    let weak = Arc::downgrade(device);
+    device
+        .raw
+        .set_device_lost_closure(Box::new(move |reason, message: String| {
+            let Some(callback) = device_lost_handler.callback else {
+                return;
+            };
+            let reason = match reason {
+                wgt::DeviceLostReason::Unknown => native::WGPUDeviceLostReason_Unknown,
+                wgt::DeviceLostReason::Destroyed => native::WGPUDeviceLostReason_Destroyed,
+            };
+            let device = weak.as_ptr();
+            unsafe {
+                callback(
+                    &device,
+                    reason,
+                    str_into_string_view(&message),
+                    device_lost_handler.userdata.get_1(),
+                    device_lost_handler.userdata.get_2(),
+                )
+            };
+        }));
 }
 
-impl ErrorSinkRaw {
-    fn new(device_lost_handler: DeviceLostCallback, device: Weak<WGPUDeviceImpl>) -> ErrorSinkRaw {
-        ErrorSinkRaw {
-            scopes: Vec::new(),
-            uncaptured_handler: DEFAULT_UNCAPTURED_ERROR_HANDLER,
-            device_lost_handler,
-            device,
-        }
-    }
-
-    fn handle_error(&mut self, err: crate::Error) {
-        let (typ, filter) = match err {
-            crate::Error::DeviceLost { .. } => {
-                // handle device lost error early
-                if let Some(callback) = self.device_lost_handler.callback {
-                    let userdata = &self.device_lost_handler.userdata;
-                    let msg = err.to_string();
-                    let device = self.device.as_ptr();
-                    unsafe {
-                        callback(
-                            &device,
-                            native::WGPUDeviceLostReason_Destroyed,
-                            str_into_string_view(&msg),
-                            userdata.get_1(),
-                            userdata.get_2(),
-                        );
-                    };
-                }
-                return;
-            }
-            crate::Error::OutOfMemory { .. } => (
-                native::WGPUErrorType_OutOfMemory,
-                crate::ErrorFilter::OutOfMemory,
-            ),
-            crate::Error::Validation { .. } => (
-                native::WGPUErrorType_Validation,
-                crate::ErrorFilter::Validation,
-            ),
-        };
-
-        match self
-            .scopes
-            .iter_mut()
-            .rev()
-            .find(|scope| scope.filter == filter)
-        {
-            Some(scope) => {
-                if scope.error.is_none() {
-                    scope.error = Some(err);
-                }
-            }
-            None => {
-                if let Some(callback) = self.uncaptured_handler.callback {
-                    let userdata = &self.uncaptured_handler.userdata;
-                    let msg = err.to_string();
-                    let device = self.device.as_ptr();
-                    unsafe {
-                        callback(
-                            &device,
-                            typ,
-                            str_into_string_view(&msg),
-                            userdata.get_1(),
-                            userdata.get_2(),
-                        )
-                    };
-                }
-            }
-        }
+fn map_error_type(err: &wgt::error::Error) -> native::WGPUErrorType {
+    match err {
+        wgt::error::Error::OutOfMemory { .. } => native::WGPUErrorType_OutOfMemory,
+        wgt::error::Error::Validation { .. } => native::WGPUErrorType_Validation,
+        wgt::error::Error::Internal { .. } => native::WGPUErrorType_Internal,
     }
 }
 
@@ -677,41 +422,15 @@ fn handle_error_fatal(
     panic!("Error in {operation}: {f}", f = format_error(&cause));
 }
 
+/// Report an error that wgpu-core returned to us (rather than raising itself)
+/// into the owning device's error scopes / uncaptured-error handler.
 fn handle_error(
-    sink_mutex: &Mutex<ErrorSinkRaw>,
+    device: &wgc::device::Device,
     source: impl wgt::error::WebGpuError + Send + Sync + 'static,
     label: Label<'_>,
     fn_ident: &'static str,
 ) {
-    // Classify the error via wgpu-core's `WebGpuError` trait instead of walking the
-    // `source()` chain. Errors that wrap a `DeviceError` in an `#[error(transparent)]`
-    // `#[from]` variant (e.g. `CreateSamplerError::Device`) never expose a concrete
-    // `DeviceError` node through `source()` — `transparent` forwards `source()` to the
-    // inner error's *own* source — so a downcast walk misclassifies out-of-memory and
-    // device-lost errors as validation errors.
-    let error_type = source.webgpu_error_type();
-    let error = wgc::error::ContextError {
-        fn_ident,
-        source: Box::new(source),
-        label: label.unwrap_or_default().to_string(),
-    };
-    let mut sink = sink_mutex.lock();
-    match error_type {
-        wgt::error::ErrorType::DeviceLost => sink.handle_error(crate::Error::DeviceLost {
-            source: Box::new(error),
-        }),
-        wgt::error::ErrorType::OutOfMemory => sink.handle_error(crate::Error::OutOfMemory {
-            source: Box::new(error),
-        }),
-        // wgpu-native's error scopes only distinguish OOM / device-lost / validation, so
-        // internal errors are surfaced as validation errors (their prior classification).
-        wgt::error::ErrorType::Validation | wgt::error::ErrorType::Internal => {
-            sink.handle_error(crate::Error::Validation {
-                description: format_error(&error),
-                source: Box::new(error),
-            })
-        }
-    }
+    device.handle_error(source, label.as_deref(), fn_ident);
 }
 
 // webgpu.h functions
