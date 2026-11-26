@@ -2850,12 +2850,9 @@ pub unsafe extern "C" fn wgpuDeviceCreateTexture(
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuDeviceDestroy(device: native::WGPUDevice) {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
 
-    context.device_destroy(device_id);
+    device.raw.destroy();
 }
 
 #[no_mangle]
@@ -2863,11 +2860,8 @@ pub unsafe extern "C" fn wgpuDeviceGetFeatures(
     device: native::WGPUDevice,
     features: Option<&mut native::WGPUSupportedFeatures>,
 ) -> native::WGPUStatus {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
-    let device_features = context.device_features(device_id);
+    let device = device.as_ref().expect("invalid device");
+    let device_features = *device.raw.features();
     let features = features.expect("invalid return pointer \"features\"");
 
     return_features(features, device_features);
@@ -2879,24 +2873,18 @@ pub unsafe extern "C" fn wgpuDeviceGetFeatures(
 pub unsafe extern "C" fn wgpuDeviceStartGraphicsDebuggerCapture(
     device: native::WGPUDevice,
 ) -> bool {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
 
     // FIXME: wgpu-hal's start_graphics_debugger_capture returns a bool, but wgpu's doesn't
-    context.device_start_graphics_debugger_capture(device_id);
+    device.raw.start_graphics_debugger_capture();
     true
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuDeviceStopGraphicsDebuggerCapture(device: native::WGPUDevice) {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
 
-    context.device_stop_graphics_debugger_capture(device_id)
+    device.raw.stop_graphics_debugger_capture()
 }
 
 #[no_mangle]
@@ -2916,13 +2904,10 @@ pub unsafe extern "C" fn wgpuDeviceGetLimits(
     device: native::WGPUDevice,
     limits: Option<&mut native::WGPULimits>,
 ) -> native::WGPUBool {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
+    let device = device.as_ref().expect("invalid device");
     let limits = limits.expect("invalid return pointer \"limits\"");
 
-    let wgt_limits = context.device_limits(device_id);
+    let wgt_limits = device.raw.limits().clone();
     conv::write_limits_struct(wgt_limits, limits);
 
     true as native::WGPUBool // indicates that we can fill WGPUChainedStructOut
@@ -2930,14 +2915,10 @@ pub unsafe extern "C" fn wgpuDeviceGetLimits(
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuDeviceGetQueue(device: native::WGPUDevice) -> native::WGPUQueue {
-    let (queue, error_sink) = {
-        let device = device.as_ref().expect("invalid device");
-        (&device.queue, &device.error_sink)
-    };
+    let device = device.as_ref().expect("invalid device");
 
     Arc::into_raw(Arc::new(WGPUQueueImpl {
-        queue: queue.clone(),
-        error_sink: error_sink.clone(),
+        raw: device.queue.clone(),
     }))
 }
 
@@ -2946,7 +2927,7 @@ pub unsafe extern "C" fn wgpuDeviceGetNativeMetalDevice(device: native::WGPUDevi
     #[cfg(all(any(target_os = "ios", target_os = "macos"), feature = "metal"))]
     {
         let device = device.as_ref().expect("invalid device");
-        let hal_device = device.context.device_as_hal::<hal::api::Metal>(device.id);
+        let hal_device = device.raw.clone().as_hal::<hal::api::Metal>();
         if let Some(hal_device) = hal_device {
             return &**hal_device.raw_device() as *const _ as *mut c_void;
         }
@@ -2964,11 +2945,8 @@ pub unsafe extern "C" fn wgpuDeviceHasFeature(
     device: native::WGPUDevice,
     feature: native::WGPUFeatureName,
 ) -> native::WGPUBool {
-    let (device_id, context) = {
-        let device = device.as_ref().expect("invalid device");
-        (device.id, &device.context)
-    };
-    let device_features = context.device_features(device_id);
+    let device = device.as_ref().expect("invalid device");
+    let device_features = *device.raw.features();
 
     let feature = match conv::map_feature(feature) {
         Some(feature) => feature,
@@ -2985,18 +2963,10 @@ pub unsafe extern "C" fn wgpuDevicePopErrorScope(
 ) -> native::WGPUFuture {
     let device = device.as_ref().expect("invalid device");
     let callback = callback_info.callback.expect("invalid callback");
-    let mut error_sink = device.error_sink.lock();
-    let scope = error_sink.scopes.pop().unwrap();
 
-    match scope.error {
-        Some(error) => {
-            let typ = match error {
-                crate::Error::OutOfMemory { .. } => native::WGPUErrorType_OutOfMemory,
-                crate::Error::Validation { .. } => native::WGPUErrorType_Validation,
-                // We handle device lost error early in ErrorSinkRaw::handle_error
-                // so we should never get device lost error here.
-                crate::Error::DeviceLost { .. } => unreachable!(),
-            };
+    match device.raw.pop_error_scope() {
+        Ok(Some(error)) => {
+            let typ = map_error_type(&error);
 
             let msg = error.to_string();
             unsafe {
@@ -3009,12 +2979,25 @@ pub unsafe extern "C" fn wgpuDevicePopErrorScope(
                 );
             };
         }
-        None => {
+        Ok(None) => {
             unsafe {
                 callback(
                     native::WGPUPopErrorScopeStatus_Success,
                     native::WGPUErrorType_NoError,
                     EMPTY_STRING,
+                    callback_info.userdata1,
+                    callback_info.userdata2,
+                );
+            };
+        }
+        // The error scope stack (of the calling thread) is empty.
+        Err(cause) => {
+            let msg = cause.to_string();
+            unsafe {
+                callback(
+                    native::WGPUPopErrorScopeStatus_Error,
+                    native::WGPUErrorType_NoError,
+                    str_into_string_view(&msg),
                     callback_info.userdata1,
                     callback_info.userdata2,
                 );
@@ -3031,14 +3014,11 @@ pub unsafe extern "C" fn wgpuDevicePushErrorScope(
     filter: native::WGPUErrorFilter,
 ) {
     let device = device.as_ref().expect("invalid device");
-    let mut error_sink = device.error_sink.lock();
-    error_sink.scopes.push(ErrorScope {
-        error: None,
-        filter: match filter {
-            native::WGPUErrorFilter_Validation => ErrorFilter::Validation,
-            native::WGPUErrorFilter_OutOfMemory => ErrorFilter::OutOfMemory,
-            _ => panic!("invalid error filter"),
-        },
+    device.raw.push_error_scope(match filter {
+        native::WGPUErrorFilter_Validation => wgt::error::ErrorFilter::Validation,
+        native::WGPUErrorFilter_OutOfMemory => wgt::error::ErrorFilter::OutOfMemory,
+        native::WGPUErrorFilter_Internal => wgt::error::ErrorFilter::Internal,
+        _ => panic!("invalid error filter"),
     });
 }
 
@@ -3077,32 +3057,27 @@ pub unsafe extern "C-unwind" fn wgpuInstanceCreateSurface(
             WGPUSType_SurfaceSourceOhosNativeWindow => native::WGPUSurfaceSourceOhosNativeWindow)
     );
 
-    let surface_id = match create_surface_params {
-        CreateSurfaceParams::Raw((rdh, rwh)) => {
-            match context.instance_create_surface(Some(rdh), rwh, None) {
-                Ok(surface_id) => surface_id,
-                Err(cause) => handle_error_fatal(cause, "wgpuInstanceCreateSurface"),
-            }
-        }
+    let surface = match create_surface_params {
+        CreateSurfaceParams::Raw((rdh, rwh)) => match context.create_surface(Some(rdh), rwh) {
+            Ok(surface) => surface,
+            Err(cause) => handle_error_fatal(cause, "wgpuInstanceCreateSurface"),
+        },
         #[cfg(all(any(target_os = "ios", target_os = "macos"), feature = "metal"))]
-        CreateSurfaceParams::Metal(layer) => {
-            match context.instance_create_surface_metal(layer, None) {
-                Ok(surface_id) => surface_id,
-                Err(cause) => handle_error_fatal(cause, "wgpuInstanceCreateSurface"),
-            }
-        }
+        CreateSurfaceParams::Metal(layer) => match context.create_surface_metal(layer) {
+            Ok(surface) => surface,
+            Err(cause) => handle_error_fatal(cause, "wgpuInstanceCreateSurface"),
+        },
         #[cfg(all(target_os = "windows", feature = "dx12"))]
         CreateSurfaceParams::SwapChainPanel(panel) => {
-            match context.instance_create_surface_from_swap_chain_panel(panel, None) {
-                Ok(surface_id) => surface_id,
+            match context.create_surface_from_swap_chain_panel(panel) {
+                Ok(surface) => surface,
                 Err(cause) => handle_error_fatal(cause, "wgpuInstanceCreateSurface"),
             }
         }
     };
 
     Arc::into_raw(Arc::new(WGPUSurfaceImpl {
-        context: context.clone(),
-        id: surface_id,
+        raw: surface,
         data: Mutex::default(),
     }))
 }
@@ -3141,7 +3116,10 @@ pub unsafe extern "C" fn wgpuInstanceRequestAdapter(
                     _ => wgt::PowerPreference::default(),
                 },
                 force_fallback_adapter: options.forceFallbackAdapter != 0,
-                compatible_surface: options.compatibleSurface.as_ref().map(|surface| surface.id),
+                compatible_surface: options
+                    .compatibleSurface
+                    .as_ref()
+                    .map(|surface| &*surface.raw),
                 apply_limit_buckets: false,
             },
             match options.backendType {
@@ -3169,14 +3147,11 @@ pub unsafe extern "C" fn wgpuInstanceRequestAdapter(
         None => (wgt::RequestAdapterOptions::default(), wgt::Backends::all()),
     };
 
-    match context.request_adapter(&desc, inputs, None) {
-        Ok(adapter_id) => {
+    match context.request_adapter(&desc, inputs) {
+        Ok(adapter) => {
             callback(
                 native::WGPURequestAdapterStatus_Success,
-                Arc::into_raw(Arc::new(WGPUAdapterImpl {
-                    context: context.clone(),
-                    id: adapter_id,
-                })),
+                Arc::into_raw(Arc::new(WGPUAdapterImpl { raw: adapter })),
                 EMPTY_STRING,
                 callback_info.userdata1,
                 callback_info.userdata2,
@@ -3229,20 +3204,14 @@ pub unsafe extern "C" fn wgpuInstanceEnumerateAdapters(
     if !adapters.is_null() {
         let temp = std::slice::from_raw_parts_mut(adapters, count);
 
-        result.iter().enumerate().for_each(|(i, id)| {
+        result.into_iter().enumerate().for_each(|(i, adapter)| {
             // It's users responsibility to drop the adapters they
             // don't need.
 
-            temp[i] = Arc::into_raw(Arc::new(WGPUAdapterImpl {
-                context: context.clone(),
-                id: *id,
-            }));
+            temp[i] = Arc::into_raw(Arc::new(WGPUAdapterImpl { raw: adapter }));
         });
-    } else {
-        // Drop all the adapters when only counting length.
-
-        result.iter().for_each(|id| context.adapter_drop(*id));
     }
+    // When only counting length, the adapters are dropped along with `result`.
 
     count
 }
@@ -3289,7 +3258,7 @@ pub unsafe extern "C" fn wgpuPipelineCacheGetData(
     data: *mut u8,
 ) -> usize {
     let cache = cache.as_ref().expect("invalid pipeline cache");
-    match cache.context.pipeline_cache_get_data(cache.id) {
+    match cache.raw.get_data() {
         Some(bytes) => {
             let size = bytes.len();
             if !data.is_null() {
@@ -3318,15 +3287,11 @@ pub unsafe extern "C" fn wgpuPipelineLayoutRelease(pipeline_layout: native::WGPU
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuQuerySetDestroy(query_set: native::WGPUQuerySet) {
-    let (query_set_id, context) = {
-        let query_set = query_set.as_ref().expect("query set");
-        (query_set.id, &query_set.context)
-    };
+    let query_set = query_set.as_ref().expect("query set");
 
     // `destroy` frees the GPU resource but keeps the handle valid (the refcount
-    // is released separately by wgpuQuerySetRelease); using `drop` here would
-    // invalidate the id and double-free on release.
-    context.query_set_destroy(query_set_id);
+    // is released separately by wgpuQuerySetRelease).
+    query_set.raw.destroy();
 }
 
 #[no_mangle]
@@ -3361,10 +3326,7 @@ pub unsafe extern "C" fn wgpuQueueOnSubmittedWorkDone(
     queue: native::WGPUQueue,
     callback_info: native::WGPUQueueWorkDoneCallbackInfo,
 ) -> native::WGPUFuture {
-    let (queue_id, context) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
     let callback = callback_info.callback.expect("invalid callback");
     let userdata = new_userdata!(callback_info);
 
@@ -3381,7 +3343,9 @@ pub unsafe extern "C" fn wgpuQueueOnSubmittedWorkDone(
         );
     });
 
-    context.queue_on_submitted_work_done(queue_id, closure);
+    // wgpu-core guarantees that the closure is called; the submission index
+    // it would be associated with is not needed here.
+    let _submission_index = queue.raw.on_submitted_work_done(closure);
 
     // TODO: Properly handle futures.
     NULL_FUTURE
@@ -3393,33 +3357,26 @@ pub unsafe extern "C-unwind" fn wgpuQueueSubmit(
     command_count: usize,
     commands: *const native::WGPUCommandBuffer,
 ) {
-    let (queue_id, context, error_sink) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context, &queue.error_sink)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
 
     let command_buffers = make_slice(commands, command_count)
         .iter()
         .map(|command_buffer| {
             let command_buffer = command_buffer.as_ref().expect("invalid command buffer");
-            command_buffer.open.store(true, atomic::Ordering::SeqCst);
-            command_buffer.id
+            command_buffer.raw.clone()
         })
         .collect::<SmallVec<[_; 4]>>();
 
-    if let Err(cause) = context.queue_submit(queue_id, &command_buffers) {
-        handle_error(error_sink, cause.1, None, "wgpuQueueSubmit");
-    }
+    // Errors are reported by wgpu-core through the device. The caller keeps
+    // its own references, which wgpuCommandBufferRelease drops.
+    let _submission_index = queue.raw.submit(&command_buffers);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn wgpuQueueGetTimestampPeriod(queue: native::WGPUQueue) -> f32 {
-    let (queue_id, context) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
 
-    context.queue_get_timestamp_period(queue_id)
+    queue.raw.get_timestamp_period()
 }
 
 #[no_mangle]
@@ -3452,20 +3409,14 @@ pub unsafe extern "C" fn wgpuQueueWriteBuffer(
     data: *const c_void,
     data_size: usize,
 ) {
-    let (queue_id, context, error_sink) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context, &queue.error_sink)
-    };
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let queue = queue.as_ref().expect("invalid queue");
+    let buffer = buffer.as_ref().expect("invalid buffer");
 
-    if let Err(cause) = context.queue_write_buffer(
-        queue_id,
-        buffer_id,
+    queue.raw.write_buffer(
+        buffer.raw.clone(),
         buffer_offset,
         make_slice(data.cast(), data_size),
-    ) {
-        handle_error(error_sink, cause, None, "wgpuQueueWriteBuffer");
-    }
+    );
 }
 
 #[no_mangle]
@@ -3477,20 +3428,14 @@ pub unsafe extern "C" fn wgpuQueueWriteTexture(
     data_layout: Option<&native::WGPUTexelCopyBufferLayout>,
     write_size: Option<&native::WGPUExtent3D>,
 ) {
-    let (queue_id, context, error_sink) = {
-        let queue = queue.as_ref().expect("invalid queue");
-        (queue.queue.id, &queue.queue.context, &queue.error_sink)
-    };
+    let queue = queue.as_ref().expect("invalid queue");
 
-    if let Err(cause) = context.queue_write_texture(
-        queue_id,
-        &conv::map_image_copy_texture(destination.expect("invalid destination")),
+    queue.raw.write_texture(
+        conv::map_image_copy_texture(destination.expect("invalid destination")),
         make_slice(data.cast(), data_size),
         &conv::map_texture_data_layout(data_layout.expect("invalid data layout")),
         &conv::map_extent3d(write_size.expect("invalid write size")),
-    ) {
-        handle_error(error_sink, cause, None, "wgpuQueueWriteTexture");
-    }
+    );
 }
 
 #[no_mangle]
@@ -3532,13 +3477,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderDraw(
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_draw(
-        encoder,
-        vertex_count,
-        instance_count,
-        first_vertex,
-        first_instance,
-    );
+    encoder.draw(vertex_count, instance_count, first_vertex, first_instance);
 }
 
 #[no_mangle]
@@ -3555,8 +3494,7 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderDrawIndexed(
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_draw_indexed(
-        encoder,
+    encoder.draw_indexed(
         index_count,
         instance_count,
         first_index,
@@ -3572,19 +3510,16 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderDrawIndexedIndirect(
     indirect_offset: u64,
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let indirect_buffer_id = indirect_buffer
+    let indirect_buffer = indirect_buffer
         .as_ref()
         .expect("invalid indirect buffer")
-        .id;
+        .raw
+        .clone();
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_draw_indexed_indirect(
-        encoder,
-        indirect_buffer_id,
-        indirect_offset,
-    );
+    encoder.draw_indexed_indirect(indirect_buffer, indirect_offset);
 }
 
 #[no_mangle]
@@ -3594,19 +3529,16 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderDrawIndirect(
     indirect_offset: u64,
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let indirect_buffer_id = indirect_buffer
+    let indirect_buffer = indirect_buffer
         .as_ref()
         .expect("invalid indirect buffer")
-        .id;
+        .raw
+        .clone();
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_draw_indirect(
-        encoder,
-        indirect_buffer_id,
-        indirect_offset,
-    );
+    encoder.draw_indirect(indirect_buffer, indirect_offset);
 }
 
 #[no_mangle]
@@ -3615,7 +3547,6 @@ pub unsafe extern "C-unwind" fn wgpuRenderBundleEncoderFinish(
     descriptor: Option<&native::WGPURenderBundleDescriptor>,
 ) -> native::WGPURenderBundle {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let context = &bundle.context;
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.take().expect("invalid render bundle");
     let mut encoder = Box::from_raw(encoder);
@@ -3627,17 +3558,11 @@ pub unsafe extern "C-unwind" fn wgpuRenderBundleEncoderFinish(
         None => wgt::RenderBundleDescriptor::default(),
     };
 
-    // v30 takes the encoder by `&mut` instead of consuming it; the `Box` is
-    // still dropped at end of scope, freeing the reclaimed raw pointer.
-    let (render_bundle_id, error) = context.render_bundle_encoder_finish(&mut encoder, &desc, None);
-    if let Some(cause) = error {
-        handle_error_fatal(cause, "wgpuRenderBundleEncoderFinish");
-    }
+    // `finish` takes the encoder by `&mut` instead of consuming it; the `Box`
+    // is still dropped at end of scope, freeing the reclaimed raw pointer.
+    let render_bundle = encoder.finish(&desc);
 
-    Arc::into_raw(Arc::new(WGPURenderBundleImpl {
-        context: context.clone(),
-        id: render_bundle_id,
-    }))
+    Arc::into_raw(Arc::new(WGPURenderBundleImpl { raw: render_bundle }))
 }
 
 #[no_mangle]
@@ -3696,15 +3621,14 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetBindGroup(
     dynamic_offsets: *const u32,
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let bind_group_id = group.as_ref().map(|bg| bg.id);
+    let bind_group = group.as_ref().map(|bg| bg.raw.clone());
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_set_bind_group(
-        encoder,
+    encoder.set_bind_group(
         group_index,
-        bind_group_id,
+        bind_group,
         make_slice(dynamic_offsets, dynamic_offset_count),
     );
 }
@@ -3718,20 +3642,19 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetIndexBuffer(
     size: u64,
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = buffer.as_ref().expect("invalid buffer").raw.clone();
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_set_index_buffer(
-        encoder,
-        buffer_id,
+    encoder.set_index_buffer(
+        buffer,
         conv::map_index_format(format).expect("invalid index format"),
         offset,
         match size {
             0 => panic!("invalid size"),
             conv::WGPU_WHOLE_SIZE => None,
-            _ => Some(NonZeroU64::new_unchecked(size)),
+            _ => Some(size),
         },
     );
 }
@@ -3742,14 +3665,16 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetPipeline(
     pipeline: native::WGPURenderPipeline,
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
-    let pipeline_id = pipeline.as_ref().expect("invalid render pipeline").id;
+    let pipeline = pipeline
+        .as_ref()
+        .expect("invalid render pipeline")
+        .raw
+        .clone();
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle
-        .context
-        .render_bundle_encoder_set_pipeline(encoder, pipeline_id);
+    encoder.set_pipeline(pipeline);
 }
 
 #[no_mangle]
@@ -3762,20 +3687,19 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetVertexBuffer(
 ) {
     let bundle = bundle.as_ref().expect("invalid render bundle");
     // TODO: as per webgpu.h buffer is nullable
-    let buffer_id = buffer.as_ref().expect("invalid buffer").id;
+    let buffer = buffer.as_ref().expect("invalid buffer").raw.clone();
     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
     let encoder = encoder.expect("invalid render bundle");
     let encoder = encoder.as_mut().unwrap();
 
-    let _ = bundle.context.render_bundle_encoder_set_vertex_buffer(
-        encoder,
+    encoder.set_vertex_buffer(
         slot,
-        Some(buffer_id),
+        Some(buffer),
         offset,
         match size {
             0 => panic!("invalid size"),
             conv::WGPU_WHOLE_SIZE => None,
-            _ => Some(NonZeroU64::new_unchecked(size)),
+            _ => Some(size),
         },
     );
 }
