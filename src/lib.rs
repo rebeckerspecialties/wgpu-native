@@ -17,10 +17,9 @@ use std::{
     borrow::Cow,
     error,
     ffi::c_void,
-    fmt::Display,
     mem::{self},
-    num::{NonZeroU32, NonZeroU64},
-    sync::{atomic, Arc, Weak},
+    num::NonZeroU32,
+    sync::{atomic, Arc},
     thread,
 };
 use utils::{
@@ -214,7 +213,6 @@ pub struct WGPUShaderModuleImpl {
 }
 
 struct SurfaceData {
-    device: Arc<wgc::device::Device>,
     texture_data: TextureData,
     acquired_texture: Option<Arc<wgc::resource::Texture>>,
 }
@@ -3699,7 +3697,6 @@ pub unsafe extern "C-unwind" fn wgpuSurfaceConfigure(
         Err(cause) => handle_error_fatal(cause, "wgpuSurfaceConfigure"),
         Ok(()) => {
             *surface_data_guard = Some(SurfaceData {
-                device: device.raw.clone(),
                 acquired_texture: None,
                 texture_data: TextureData {
                     usage: config.usage,
@@ -4163,9 +4160,13 @@ pub unsafe extern "C" fn wgpuGenerateReport(
     instance: native::WGPUInstance,
     native_report: Option<&mut native::WGPUGlobalReport>,
 ) {
-    let context = &instance.as_ref().expect("invalid instance").context;
+    let _ = instance.as_ref().expect("invalid instance");
     let native_report = native_report.expect("invalid return pointer \"native_report\"");
-    conv::write_global_report(native_report, &context.generate_report());
+    // wgpu-core removed `generate_report` together with the resource registries
+    // it counted (gfx-rs/wgpu 94b3c5ea3), so there is nothing left to report.
+    // The symbol stays for ABI compatibility and fills the struct with zeros.
+    log::warn!("wgpuGenerateReport: wgpu-core no longer tracks resource counts; reporting zeros");
+    *native_report = std::mem::zeroed();
 }
 
 #[no_mangle]
