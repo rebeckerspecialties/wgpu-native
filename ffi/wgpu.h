@@ -2546,6 +2546,7 @@ static const WGPUWgslLanguageFeatures WGPUWgslLanguageFeatures_ReadOnlyAndReadWr
 static const WGPUWgslLanguageFeatures WGPUWgslLanguageFeatures_Packed4x8IntegerDotProduct = 0x0000000000000002;
 static const WGPUWgslLanguageFeatures WGPUWgslLanguageFeatures_PointerCompositeAccess = 0x0000000000000004;
 static const WGPUWgslLanguageFeatures WGPUWgslLanguageFeatures_ImmediateAddressSpace = 0x0000000000000008;
+static const WGPUWgslLanguageFeatures WGPUWgslLanguageFeatures_TextureAndSamplerLet = 0x0000000000000010;
 
 /**
  * Bitmask of downlevel capabilities returned by

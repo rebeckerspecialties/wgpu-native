@@ -4,6 +4,7 @@ use crate::{native, UncapturedErrorCallback};
 use std::borrow::Cow;
 use std::num::{NonZeroIsize, NonZeroU32, NonZeroU64};
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 /// Wrapper around a [`raw_window_handle::RawDisplayHandle`] that implements
 /// [`raw_window_handle::HasDisplayHandle`] so it can be stored as a
@@ -432,6 +433,7 @@ pub unsafe fn map_instance_descriptor(
                     presentation_system: dx12_presentation_system,
                     ..Default::default()
                 },
+                vulkan: Default::default(),
                 noop: Default::default(),
             },
             flags: map_instance_flags(extras.flags),
@@ -542,6 +544,8 @@ pub(crate) unsafe fn map_device_descriptor<'a>(
                 },
                 None => base_limits,
             },
+            // The default queue was unlabelled before wgpu-types gained this field.
+            default_queue: Default::default(),
             memory_hints,
             trace: Default::default(),
             experimental_features,
@@ -567,7 +571,8 @@ pub unsafe fn map_pipeline_layout_descriptor<'a>(
                 layout
                     .as_ref()
                     .expect("invalid bind group layout for pipeline layout descriptor")
-                    .id,
+                    .raw
+                    .clone(),
             )
         })
         .collect::<Vec<_>>();
@@ -943,13 +948,14 @@ pub unsafe fn map_shader_module<'a>(
 #[inline]
 pub unsafe fn map_image_copy_texture(
     native: &native::WGPUTexelCopyTextureInfo,
-) -> wgc::command::TexelCopyTextureInfo {
+) -> wgt::TexelCopyTextureInfo<Arc<wgc::resource::Texture>> {
     wgt::TexelCopyTextureInfo {
         texture: native
             .texture
             .as_ref()
             .expect("invalid texture for image copy texture")
-            .id,
+            .raw
+            .clone(),
         mip_level: native.mipLevel,
         origin: map_origin3d(&native.origin),
         aspect: map_texture_aspect(native.aspect).unwrap_or(wgt::TextureAspect::All),
@@ -959,13 +965,14 @@ pub unsafe fn map_image_copy_texture(
 #[inline]
 pub unsafe fn map_image_copy_buffer(
     native: &native::WGPUTexelCopyBufferInfo,
-) -> wgc::command::TexelCopyBufferInfo {
+) -> wgt::TexelCopyBufferInfo<Arc<wgc::resource::Buffer>> {
     wgt::TexelCopyBufferInfo {
         buffer: native
             .buffer
             .as_ref()
             .expect("invalid buffer for image copy buffer")
-            .id,
+            .raw
+            .clone(),
         layout: map_texture_data_layout(&native.layout),
     }
 }
@@ -1464,48 +1471,6 @@ pub fn map_stencil_face_state(
 }
 
 #[inline]
-pub fn map_storage_report(report: &wgc::registry::RegistryReport) -> native::WGPURegistryReport {
-    native::WGPURegistryReport {
-        numAllocated: report.num_allocated,
-        numKeptFromUser: report.num_kept_from_user,
-        numReleasedFromUser: report.num_released_from_user,
-        elementSize: report.element_size,
-    }
-}
-
-#[inline]
-pub fn map_hub_report(report: &wgc::hub::HubReport) -> native::WGPUHubReport {
-    native::WGPUHubReport {
-        adapters: map_storage_report(&report.adapters),
-        devices: map_storage_report(&report.devices),
-        queues: map_storage_report(&report.queues),
-        pipelineLayouts: map_storage_report(&report.pipeline_layouts),
-        shaderModules: map_storage_report(&report.shader_modules),
-        bindGroupLayouts: map_storage_report(&report.bind_group_layouts),
-        bindGroups: map_storage_report(&report.bind_groups),
-        commandBuffers: map_storage_report(&report.command_buffers),
-        renderBundles: map_storage_report(&report.render_bundles),
-        renderPipelines: map_storage_report(&report.render_pipelines),
-        computePipelines: map_storage_report(&report.compute_pipelines),
-        pipelineCaches: map_storage_report(&report.pipeline_caches),
-        querySets: map_storage_report(&report.query_sets),
-        buffers: map_storage_report(&report.buffers),
-        textures: map_storage_report(&report.textures),
-        textureViews: map_storage_report(&report.texture_views),
-        samplers: map_storage_report(&report.samplers),
-    }
-}
-
-#[inline]
-pub fn write_global_report(
-    native_report: &mut native::WGPUGlobalReport,
-    report: &wgc::global::GlobalReport,
-) {
-    native_report.surfaces = map_storage_report(&report.surfaces);
-    native_report.hub = map_hub_report(&report.hub);
-}
-
-#[inline]
 pub fn map_features(features: &[native::WGPUFeatureName]) -> wgt::Features {
     let mut temp = wgt::Features::empty();
 
@@ -1697,12 +1662,8 @@ pub fn features_to_native(features: wgt::Features) -> Vec<native::WGPUFeatureNam
     if features.contains(wgt::Features::SHADER_INT64_ATOMIC_ALL_OPS) {
         temp.push(native::WGPUNativeFeature_ShaderInt64AtomicAllOps);
     }
-    if features.contains(wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING) {
-        temp.push(native::WGPUNativeFeature_VulkanGoogleDisplayTiming);
-    }
-    if features.contains(wgt::Features::VULKAN_EXTERNAL_MEMORY_WIN32) {
-        temp.push(native::WGPUNativeFeature_VulkanExternalMemoryWin32);
-    }
+    // WGPUNativeFeature_VulkanGoogleDisplayTiming and WGPUNativeFeature_VulkanExternalMemoryWin32
+    // have no wgpu feature any more: wgpu enables the Vulkan extensions whenever the adapter has them.
     if features.contains(wgt::Features::TEXTURE_INT64_ATOMIC) {
         temp.push(native::WGPUNativeFeature_TextureInt64Atomic);
     }
@@ -1752,12 +1713,8 @@ pub fn features_to_native(features: wgt::Features) -> Vec<native::WGPUFeatureNam
     if features.contains(wgt::Features::MEMORY_DECORATION_VOLATILE) {
         temp.push(native::WGPUNativeFeature_MemoryDecorationVolatile);
     }
-    if features.contains(wgt::Features::VULKAN_EXTERNAL_MEMORY_FD) {
-        temp.push(native::WGPUNativeFeature_VulkanExternalMemoryFd);
-    }
-    if features.contains(wgt::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF) {
-        temp.push(native::WGPUNativeFeature_VulkanExternalMemoryDmaBuf);
-    }
+    // WGPUNativeFeature_VulkanExternalMemoryFd and WGPUNativeFeature_VulkanExternalMemoryDmaBuf
+    // have no wgpu feature any more: wgpu enables the Vulkan extensions whenever the adapter has them.
     if features.contains(wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES) {
         temp.push(native::WGPUNativeFeature_ExperimentalRayTracingPipelines);
     }
@@ -1831,8 +1788,9 @@ pub fn map_feature(feature: native::WGPUFeatureName) -> Option<wgt::Features> {
         native::WGPUNativeFeature_PipelineCache => Some(Features::PIPELINE_CACHE),
         native::WGPUNativeFeature_ShaderInt64AtomicMinMax => Some(Features::SHADER_INT64_ATOMIC_MIN_MAX),
         native::WGPUNativeFeature_ShaderInt64AtomicAllOps => Some(Features::SHADER_INT64_ATOMIC_ALL_OPS),
-        native::WGPUNativeFeature_VulkanGoogleDisplayTiming => Some(Features::VULKAN_GOOGLE_DISPLAY_TIMING),
-        native::WGPUNativeFeature_VulkanExternalMemoryWin32 => Some(Features::VULKAN_EXTERNAL_MEMORY_WIN32),
+        // wgpu removed these features; the Vulkan extensions are enabled whenever the adapter has them.
+        native::WGPUNativeFeature_VulkanGoogleDisplayTiming => None,
+        native::WGPUNativeFeature_VulkanExternalMemoryWin32 => None,
         native::WGPUNativeFeature_TextureInt64Atomic => Some(Features::TEXTURE_INT64_ATOMIC),
         // WGPUNativeFeature_UniformBufferBindingArrays not yet implemented: https://github.com/gfx-rs/wgpu/issues/7149
         native::WGPUNativeFeature_ExperimentalMeshShader => Some(Features::EXPERIMENTAL_MESH_SHADER),
@@ -1850,8 +1808,9 @@ pub fn map_feature(feature: native::WGPUFeatureName) -> Option<wgt::Features> {
         native::WGPUNativeFeature_AccelerationStructureBindingArray => Some(Features::ACCELERATION_STRUCTURE_BINDING_ARRAY),
         native::WGPUNativeFeature_MemoryDecorationCoherent => Some(Features::MEMORY_DECORATION_COHERENT),
         native::WGPUNativeFeature_MemoryDecorationVolatile => Some(Features::MEMORY_DECORATION_VOLATILE),
-        native::WGPUNativeFeature_VulkanExternalMemoryFd => Some(Features::VULKAN_EXTERNAL_MEMORY_FD),
-        native::WGPUNativeFeature_VulkanExternalMemoryDmaBuf => Some(Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF),
+        // wgpu removed these features; the Vulkan extensions are enabled whenever the adapter has them.
+        native::WGPUNativeFeature_VulkanExternalMemoryFd => None,
+        native::WGPUNativeFeature_VulkanExternalMemoryDmaBuf => None,
         native::WGPUNativeFeature_ExperimentalRayTracingPipelines => {
             Some(Features::EXPERIMENTAL_RAY_TRACING_PIPELINES)
         }
@@ -1895,7 +1854,7 @@ pub fn map_bind_group_entry<'a>(
             binding: entry.binding,
             resource: wgc::binding_model::BindingResource::Buffer(
                 wgc::binding_model::BufferBinding {
-                    buffer: buffer.id,
+                    buffer: buffer.raw.clone(),
                     offset: entry.offset,
                     size: match entry.size {
                         0 => panic!("buffer supplied to bind group must have size greater than 0"),
@@ -1908,12 +1867,12 @@ pub fn map_bind_group_entry<'a>(
     } else if let Some(sampler) = unsafe { entry.sampler.as_ref() } {
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::Sampler(sampler.id),
+            resource: wgc::binding_model::BindingResource::Sampler(sampler.raw.clone()),
         };
     } else if let Some(texture_view) = unsafe { entry.textureView.as_ref() } {
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::TextureView(texture_view.id),
+            resource: wgc::binding_model::BindingResource::TextureView(texture_view.raw.clone()),
         };
     } else if let Some(extras) = extras {
         if let Some(texture_views) = unsafe { extras.textureViews.as_ref() } {
@@ -1922,7 +1881,8 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid texture views for bind group entry extras")
-                        .id
+                        .raw
+                        .clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1935,7 +1895,8 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid sampler for bind group entry extras")
-                        .id
+                        .raw
+                        .clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1948,7 +1909,8 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| wgc::binding_model::BufferBinding {
                     buffer: unsafe { v.as_ref() }
                         .expect("invalid buffers for bind group entry extras")
-                        .id,
+                        .raw
+                        .clone(),
                     offset: entry.offset,
                     size: match entry.size {
                         0 => panic!("invalid size"),
@@ -1964,7 +1926,9 @@ pub fn map_bind_group_entry<'a>(
         } else if let Some(tlas) = unsafe { extras.tlas.as_ref() } {
             return wgc::binding_model::BindGroupEntry {
                 binding: entry.binding,
-                resource: wgc::binding_model::BindingResource::AccelerationStructure(tlas.id),
+                resource: wgc::binding_model::BindingResource::AccelerationStructure(
+                    tlas.raw.clone(),
+                ),
             };
         } else if let Some(tlases) = unsafe { extras.tlases.as_ref() } {
             let arr: Vec<_> = make_slice(tlases, extras.tlasCount)
@@ -1972,7 +1936,8 @@ pub fn map_bind_group_entry<'a>(
                 .map(|v| {
                     unsafe { v.as_ref() }
                         .expect("invalid tlas for bind group entry extras")
-                        .id
+                        .raw
+                        .clone()
                 })
                 .collect();
             return wgc::binding_model::BindGroupEntry {
@@ -1989,7 +1954,7 @@ pub fn map_bind_group_entry<'a>(
             .expect("invalid external texture in bind group entry");
         return wgc::binding_model::BindGroupEntry {
             binding: entry.binding,
-            resource: wgc::binding_model::BindingResource::ExternalTexture(et_ref.id),
+            resource: wgc::binding_model::BindingResource::ExternalTexture(et_ref.raw.clone()),
         };
     }
 
@@ -2114,7 +2079,7 @@ pub fn map_bind_group_layout_entry(
     wgt::BindGroupLayoutEntry {
         ty,
         binding: entry.binding,
-        visibility: from_u64_bits(entry.visibility)
+        visibility: map_shader_stages(entry.visibility)
             .expect("invalid visibility for bind group layout entry"),
         count: extras
             .and_then(|v| NonZeroU32::new(v.count))
@@ -2613,6 +2578,25 @@ pub fn map_sampler_border_color_extras(
     }
 }
 
+/// Maps a `WGPUShaderStage` bitmask to `wgt::ShaderStages`.
+///
+/// The C ABI keeps the flat layout `wgt::ShaderStages` had while it was a single `u32`:
+/// vertex, fragment and compute in bits 0..=2, then task, mesh, ray generation, any hit,
+/// closest hit and miss in bits 3..=8. wgpu-types now splits these into two words.
+pub fn map_shader_stages(value: u64) -> Option<wgt::ShaderStages> {
+    const WEBGPU_BITS: u32 = 3;
+
+    if value > u32::MAX.into() {
+        return None;
+    }
+    let value = value as u32;
+
+    Some(wgt::ShaderStages {
+        features_webgpu: wgt::ShaderStagesWebGPU::from_bits(value & ((1 << WEBGPU_BITS) - 1))?,
+        features_wgpu: wgt::ShaderStagesWGPU::from_bits(value >> WEBGPU_BITS)?,
+    })
+}
+
 pub fn from_u64_bits<T: bitflags::Flags<Bits = u32>>(value: u64) -> Option<T> {
     if value > u32::MAX.into() {
         return None;
@@ -2710,7 +2694,9 @@ pub fn map_downlevel_capabilities(
     flag!(UNRESTRICTED_EXTERNAL_TEXTURE_COPIES => WGPUDownlevelFlags_UnrestrictedExternalTextureCopies);
     flag!(SURFACE_VIEW_FORMATS => WGPUDownlevelFlags_SurfaceViewFormats);
     flag!(NONBLOCKING_QUERY_RESOLVE => WGPUDownlevelFlags_NonblockingQueryResolve);
-    flag!(SHADER_F16_IN_F32 => WGPUDownlevelFlags_ShaderF16InF32);
+    // wgpu removed `DownlevelFlags::SHADER_F16_IN_F32`: `quantizeToF16`, `pack2x16float` and
+    // `unpack2x16float` are no longer gated on it, so every adapter now has this capability.
+    flags |= native::WGPUDownlevelFlags_ShaderF16InF32;
     flag!(MSL2_1 => WGPUDownlevelFlags_Msl21);
     flag!(TEXTURE_COMPRESSION => WGPUDownlevelFlags_TextureCompression);
 
