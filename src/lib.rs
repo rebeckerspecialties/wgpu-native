@@ -4190,6 +4190,9 @@ pub extern "C" fn wgpuGetWgslLanguageFeatures() -> native::WGPUWgslLanguageFeatu
                     ImplementedLanguageExtension::ImmediateAddressSpace => {
                         native::WGPUWgslLanguageFeatures_ImmediateAddressSpace
                     }
+                    ImplementedLanguageExtension::TextureAndSamplerLet => {
+                        native::WGPUWgslLanguageFeatures_TextureAndSamplerLet
+                    }
                 }
             },
         )
@@ -5145,6 +5148,7 @@ pub unsafe extern "C" fn wgpuCommandEncoderBuildAccelerationStructures(
                             mask: inst.mask,
                             // WGPUTlasInstance has no intersection index; 0 is wgpu's default.
                             intersection_index: 0,
+                            flags: wgt::AccelerationStructureInstanceFlags::empty(),
                         })
                 })
                 .collect();
