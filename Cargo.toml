@@ -25,27 +25,27 @@ resolver = "2"
 [workspace.dependencies.wgpu]
 package = "wgpu"
 git = "https://github.com/rebeckerspecialties/wgpu.git"
-rev = "99dd8559dec47f0416d0e75e2dba0cfbe9dd8c0a"
+rev = "8a82f5d24811fb878081177c90be8b03f0836a45"
 
 [workspace.dependencies.wgc]
 package = "wgpu-core"
 git = "https://github.com/rebeckerspecialties/wgpu.git"
-rev = "99dd8559dec47f0416d0e75e2dba0cfbe9dd8c0a"
+rev = "8a82f5d24811fb878081177c90be8b03f0836a45"
 
 [workspace.dependencies.wgt]
 package = "wgpu-types"
 git = "https://github.com/rebeckerspecialties/wgpu.git"
-rev = "99dd8559dec47f0416d0e75e2dba0cfbe9dd8c0a"
+rev = "8a82f5d24811fb878081177c90be8b03f0836a45"
 
 [workspace.dependencies.hal]
 package = "wgpu-hal"
 git = "https://github.com/rebeckerspecialties/wgpu.git"
-rev = "99dd8559dec47f0416d0e75e2dba0cfbe9dd8c0a"
+rev = "8a82f5d24811fb878081177c90be8b03f0836a45"
 
 [workspace.dependencies.naga]
 package = "naga"
 git = "https://github.com/rebeckerspecialties/wgpu.git"
-rev = "99dd8559dec47f0416d0e75e2dba0cfbe9dd8c0a"
+rev = "8a82f5d24811fb878081177c90be8b03f0836a45"
 
 [lib]
 crate-type = ["cdylib", "rlib", "staticlib"]
